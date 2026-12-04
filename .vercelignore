@@ -1,0 +1,8 @@
+android/
+.aistudio/
+.github/
+dist/
+node_modules/
+*.log
+.env*
+!.env.example

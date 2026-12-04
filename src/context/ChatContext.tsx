@@ -62,7 +62,6 @@ interface ChatContextType {
   stories: StatusStory[];
   callSession: CallSession | null;
   startCall: (contact: ChatContact, type: CallType) => void;
-  triggerIncomingCallDemo: (contact: ChatContact, type: CallType) => void;
   answerCall: () => void;
   endCall: () => void;
   toggleMute: () => void;
@@ -93,325 +92,63 @@ interface ChatContextType {
   setIsAddStatusModalOpen: (open: boolean) => void;
   deleteChat: (contactId: string) => void;
   deleteMessage: (contactId: string, messageId: string, mode?: 'me' | 'everyone') => void;
+  updateUserProfile: (updates: Partial<UserProfile>) => void;
+  resetUserProfile: () => void;
+  clearAllAppData: () => void;
+  isProfileModalOpen: boolean;
+  setIsProfileModalOpen: (open: boolean) => void;
+  createAvatarFromInitials: (name: string, color: string) => string;
+  authToken: string | null;
+  isPhoneVerified: boolean;
+  verifiedPhone: string | null;
+  isAuthScreenOpen: boolean;
+  setIsAuthScreenOpen: (open: boolean) => void;
+  completePhoneAuth: (token: string, phone: string, displayName?: string) => void;
+  logoutAuth: () => Promise<void>;
 }
 
 const ChatContext = createContext<ChatContextType | undefined>(undefined);
 
+const STORAGE_KEYS = {
+  profile: 'akram_whatsapp_profile_v2',
+  contacts: 'akram_whatsapp_contacts_v2',
+  messages: 'akram_whatsapp_messages_v2',
+  calls: 'akram_whatsapp_calls_v2',
+  stories: 'akram_whatsapp_stories_v2',
+};
+
 const initialUserProfile: UserProfile = {
   id: 'user_akram',
-  name: 'أكرم حسن',
-  phone: '+966 50 123 4567',
+  name: 'مستخدم واتساب أكرم',
+  phone: '',
   avatar: createSvgAvatar('أكرم', '#00a884'),
-  about: 'متوفر | مبرمج ومتحمس لتقنيات التشفير وحماية البيانات 🔒',
+  about: 'أستخدم واتساب أكرم 🔒',
   status: 'online',
   safetyNumber: '39481 02938 48192 84920 18293 84729 45920 18239 88301 92845 10293 84719',
 };
 
-const initialContacts: ChatContact[] = [
-  {
-    id: 'contact_sarah',
-    name: 'د. سارة المحمدي',
-    phone: '+966 55 987 6543',
-    avatar: createSvgAvatar('سارة', '#0284c7'),
-    about: 'باحثة في هندسة أمن المعلومات والتشفير الرياضي 🛡️',
-    unreadCount: 2,
-    isOnline: true,
-    lastSeen: 'متصل الآن',
-    safetyNumber: '48192 84920 18293 84729 45920 18239 88301 92845 10293 84719 39481 02938',
-    publicKeyFingerprint: 'ecdsa-p256:sha256:7f4a9b2c8e1d3f0a',
-  },
-  {
-    id: 'contact_tariq',
-    name: 'طارق المنصوري',
-    phone: '+966 54 222 3344',
-    avatar: createSvgAvatar('طارق', '#6366f1'),
-    about: 'مطور واجهات ومحب للبرمجيات مفتوحة المصدر ⚡',
-    unreadCount: 0,
-    isOnline: false,
-    lastSeen: 'آخر ظهور اليوم 11:42 ص',
-    safetyNumber: '19284 81923 72918 28401 93821 02938 49281 92837 48192 84920 18293 84729',
-    publicKeyFingerprint: 'ecdsa-p256:sha256:3a1b8c9d0e2f4a6b',
-  },
-  {
-    id: 'contact_security_group',
-    name: 'فريق التشفير والأمن السيبراني 🔒',
-    phone: 'مجموعة مشتركة (6 أعضاء)',
-    avatar: createSvgAvatar('أمان', '#10b981'),
-    about: 'نقاشات معايير الأمان والتشفير الطرفي في واتساب أكرم',
-    unreadCount: 1,
-    isOnline: true,
-    lastSeen: 'سارة، طارق، عبد الله و3 آخرين',
-    safetyNumber: '88301 92845 10293 84719 39481 02938 48192 84920 18293 84729 45920 18239',
-    publicKeyFingerprint: 'ecdsa-p256:sha256:9c8b7a6d5e4f3a2b',
-  },
-  {
-    id: 'contact_abdullah',
-    name: 'م. عبد الله الشمري',
-    phone: '+966 56 777 8899',
-    avatar: createSvgAvatar('عبدالله', '#f59e0b'),
-    about: 'مهندس اتصالات وبنية تحتية سحابية ☁️',
-    unreadCount: 0,
-    isOnline: false,
-    lastSeen: 'آخر ظهور أمس في 10:15 م',
-    safetyNumber: '72918 28401 93821 02938 49281 92837 19284 81923 48192 84920 18293 84729',
-    publicKeyFingerprint: 'ecdsa-p256:sha256:5e6f7a8b9c0d1e2f',
-  },
-  {
-    id: 'contact_nour',
-    name: 'نور الزهراء',
-    phone: '+966 53 111 2233',
-    avatar: createSvgAvatar('نور', '#ec4899'),
-    about: 'تصميم تجربة المستخدم والتفاعل الإنساني 🎨',
-    unreadCount: 0,
-    isOnline: true,
-    lastSeen: 'متصل الآن',
-    safetyNumber: '10293 84719 39481 02938 48192 84920 18293 84729 45920 18239 88301 92845',
-    publicKeyFingerprint: 'ecdsa-p256:sha256:1a2b3c4d5e6f7a8b',
-  },
-];
+const initialContacts: ChatContact[] = [];
+const initialMessages: Record<string, ChatMessage[]> = {};
+const initialCalls: CallRecord[] = [];
+const initialStories: StatusStory[] = [];
 
-const initialMessages: Record<string, ChatMessage[]> = {
-  contact_sarah: [
-    {
-      id: 'm1',
-      senderId: 'contact_sarah',
-      receiverId: 'user_akram',
-      content: 'أهلاً يا أكرم! راجعت كود التشفير E2EE والـ AES-GCM 256-bit، تطبيق ممتاز جداً!',
-      timestamp: Date.now() - 3600000 * 2,
-      status: 'read',
-      type: 'text',
-      isEncrypted: true,
-      encryptedPayload: {
-        ciphertext: 'e71b28d09fbc81293847e91823a01948==',
-        iv: 'a9182f0c9182',
-        algorithm: 'AES-GCM-256',
-      },
-    },
-    {
-      id: 'm2',
-      senderId: 'user_akram',
-      receiverId: 'contact_sarah',
-      content: 'شكراً دكتورة سارة! حرصت على أن يتم توليد المفاتيح داخل المتصفح مباشرة عبر Web Crypto لضمان عدم وصول أي خادم للمحادثات.',
-      timestamp: Date.now() - 3600000 * 1.8,
-      status: 'read',
-      type: 'text',
-      isEncrypted: true,
-    },
-    {
-      id: 'm3',
-      senderId: 'contact_sarah',
-      receiverId: 'user_akram',
-      content: 'وهذا هو المعيار الصحيح تماماً. هل قمت بتجربة أرقام الأمان (Safety Numbers) ومطابقتها؟',
-      timestamp: Date.now() - 3600000 * 1.5,
-      status: 'read',
-      type: 'text',
-      isEncrypted: true,
-    },
-    {
-      id: 'm4',
-      senderId: 'user_akram',
-      receiverId: 'contact_sarah',
-      content: 'نعم، يمكن التحقق منها عبر رمز الـ QR أو مقارنة الأرقام الـ 60 المكونة للمفتاح الرقمي.',
-      timestamp: Date.now() - 3600000 * 1.2,
-      status: 'read',
-      type: 'text',
-      isEncrypted: true,
-    },
-    {
-      id: 'm5',
-      senderId: 'contact_sarah',
-      receiverId: 'user_akram',
-      content: 'رائع جداً! سأقوم بالاتصال بك لاحقاً عبر مكالمة فيديو لتجربة دقة الصوت وسلاسة البث.',
-      timestamp: Date.now() - 1000 * 60 * 15,
-      status: 'delivered',
-      type: 'text',
-      isEncrypted: true,
-    },
-  ],
-  contact_tariq: [
-    {
-      id: 'm6',
-      senderId: 'contact_tariq',
-      receiverId: 'user_akram',
-      content: 'السلام عليكم يا أكرم، واجهة «واتساب أكرم» بالوضع الداكن مريحة جداً ومتقنة!',
-      timestamp: Date.now() - 3600000 * 5,
-      status: 'read',
-      type: 'text',
-      isEncrypted: true,
-    },
-    {
-      id: 'm7',
-      senderId: 'user_akram',
-      receiverId: 'contact_tariq',
-      content: 'وعليكم السلام يا طارق! شكراً لك، تم أيضاً دعم تسجيل الرسائل الصوتية الحية وعرض الحالات اليومية.',
-      timestamp: Date.now() - 3600000 * 4.5,
-      status: 'read',
-      type: 'text',
-      isEncrypted: true,
-    },
-  ],
-  contact_security_group: [
-    {
-      id: 'm8',
-      senderId: 'contact_abdullah',
-      receiverId: 'contact_security_group',
-      content: 'تم تحديث خوادم الاتصال ودعم تقنيات WebRTC فائقة السرعة للمكالمات الصوتية والمرئية.',
-      timestamp: Date.now() - 3600000 * 12,
-      status: 'read',
-      type: 'text',
-      isEncrypted: true,
-    },
-    {
-      id: 'm9',
-      senderId: 'contact_sarah',
-      receiverId: 'contact_security_group',
-      content: 'ممتاز، البروتوكول جاهز للاستخدام الفعلي.',
-      timestamp: Date.now() - 3600000 * 6,
-      status: 'read',
-      type: 'text',
-      isEncrypted: true,
-    },
-  ],
-  contact_abdullah: [
-    {
-      id: 'm10',
-      senderId: 'user_akram',
-      receiverId: 'contact_abdullah',
-      content: 'مرحباً مهندس عبد الله، هل تم اختبار استقرار اتصال المكالمات؟',
-      timestamp: Date.now() - 3600000 * 24,
-      status: 'read',
-      type: 'text',
-      isEncrypted: true,
-    },
-    {
-      id: 'm11',
-      senderId: 'contact_abdullah',
-      receiverId: 'user_akram',
-      content: 'نعم يا أكرم، معدل التأخير (Latency) أقل من 30 ملي ثانية وجودة الصوت نقية جداً.',
-      timestamp: Date.now() - 3600000 * 22,
-      status: 'read',
-      type: 'text',
-      isEncrypted: true,
-    },
-  ],
-  contact_nour: [
-    {
-      id: 'm12',
-      senderId: 'contact_nour',
-      receiverId: 'user_akram',
-      content: 'تصميم التطبيق أنيق وسلس، وتدرجات اللون الزمردي لواتساب مع التبديل للوضع الفاتح مبهجة!',
-      timestamp: Date.now() - 3600000 * 8,
-      status: 'read',
-      type: 'text',
-      isEncrypted: true,
-    },
-  ],
-};
-
-const initialCalls: CallRecord[] = [
-  {
-    id: 'c1',
-    contactId: 'contact_sarah',
-    contactName: 'د. سارة المحمدي',
-    contactAvatar: createSvgAvatar('سارة', '#0284c7'),
-    type: 'video',
-    direction: 'incoming',
-    timestamp: Date.now() - 3600000 * 3,
-    duration: 345,
-  },
-  {
-    id: 'c2',
-    contactId: 'contact_tariq',
-    contactName: 'طارق المنصوري',
-    contactAvatar: createSvgAvatar('طارق', '#6366f1'),
-    type: 'audio',
-    direction: 'outgoing',
-    timestamp: Date.now() - 3600000 * 7,
-    duration: 182,
-  },
-  {
-    id: 'c3',
-    contactId: 'contact_abdullah',
-    contactName: 'م. عبد الله الشمري',
-    contactAvatar: createSvgAvatar('عبدالله', '#f59e0b'),
-    type: 'audio',
-    direction: 'missed',
-    timestamp: Date.now() - 3600000 * 28,
-  },
-];
-
-const initialStories: StatusStory[] = [
-  {
-    id: 's_user',
-    contactId: 'user_akram',
-    contactName: 'حالتي (أكرم حسن)',
-    contactAvatar: createSvgAvatar('أكرم', '#00a884'),
-    text: 'أهلاً بكم في تطبيق واتساب أكرم! خصوصية مشفرة وتواصل فوري حر 🔒✨',
-    backgroundColor: 'from-emerald-700 to-teal-900',
-    timestamp: Date.now() - 3600000 * 2,
-    viewed: true,
-    viewers: [
-      {
-        contactId: 'contact_sarah',
-        contactName: 'د. سارة المحمدي',
-        contactAvatar: createSvgAvatar('سارة', '#0284c7'),
-        viewedAt: Date.now() - 1000 * 60 * 25,
-      },
-      {
-        contactId: 'contact_tariq',
-        contactName: 'طارق المنصوري',
-        contactAvatar: createSvgAvatar('طارق', '#6366f1'),
-        viewedAt: Date.now() - 1000 * 60 * 50,
-      },
-      {
-        contactId: 'contact_nour',
-        contactName: 'نور الزهراء',
-        contactAvatar: createSvgAvatar('نور', '#ec4899'),
-        viewedAt: Date.now() - 1000 * 60 * 95,
-      },
-      {
-        contactId: 'contact_abdullah',
-        contactName: 'م. عبد الله الشمري',
-        contactAvatar: createSvgAvatar('عبدالله', '#f59e0b'),
-        viewedAt: Date.now() - 1000 * 60 * 120,
-      },
-    ],
-  },
-  {
-    id: 's1',
-    contactId: 'contact_sarah',
-    contactName: 'د. سارة المحمدي',
-    contactAvatar: createSvgAvatar('سارة', '#0284c7'),
-    text: 'أهمية التشفير التام بين الأطراف (E2EE) في حماية البيانات الحساسة.',
-    backgroundColor: 'from-teal-800 to-slate-900',
-    timestamp: Date.now() - 3600000 * 4,
-    viewed: false,
-  },
-  {
-    id: 's2',
-    contactId: 'contact_tariq',
-    contactName: 'طارق المنصوري',
-    contactAvatar: createSvgAvatar('طارق', '#6366f1'),
-    text: 'تطوير تقنيات الذكاء وتطبيقات الويب المستقلة في 2026 💻🚀',
-    backgroundColor: 'from-blue-700 to-indigo-950',
-    timestamp: Date.now() - 3600000 * 9,
-    viewed: false,
-  },
-  {
-    id: 's3',
-    contactId: 'contact_nour',
-    contactName: 'نور الزهراء',
-    contactAvatar: createSvgAvatar('نور', '#ec4899'),
-    text: 'تصميم تجربة مستخدم تركز على البساطة والوضوح والأمان.',
-    backgroundColor: 'from-fuchsia-800 to-pink-950',
-    timestamp: Date.now() - 3600000 * 14,
-    viewed: false,
-  },
-];
+// Remove legacy demo storage entries from earlier builds if present
+if (typeof window !== 'undefined') {
+  try {
+    [
+      'akram_whatsapp_profile',
+      'akram_whatsapp_contacts',
+      'akram_whatsapp_messages',
+      'akram_whatsapp_calls',
+    ].forEach(legacyKey => window.localStorage?.removeItem(legacyKey));
+  } catch {
+    // ignore storage restrictions
+  }
+}
 
 export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [userProfile, setUserProfile] = useState<UserProfile>(() => {
-    const saved = safeStorage.getItem('akram_whatsapp_profile');
+    const saved = safeStorage.getItem(STORAGE_KEYS.profile);
     try {
       return saved ? JSON.parse(saved) : initialUserProfile;
     } catch {
@@ -420,7 +157,7 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
   });
 
   const [contacts, setContacts] = useState<ChatContact[]>(() => {
-    const saved = safeStorage.getItem('akram_whatsapp_contacts');
+    const saved = safeStorage.getItem(STORAGE_KEYS.contacts);
     try {
       return saved ? JSON.parse(saved) : initialContacts;
     } catch {
@@ -428,16 +165,10 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   });
 
-  // On mobile screens, start at the chats list (null); on desktop, show first chat
-  const [activeContact, setActiveContact] = useState<ChatContact | null>(() => {
-    if (typeof window !== 'undefined' && window.innerWidth < 768) {
-      return null;
-    }
-    return initialContacts[0];
-  });
+  const [activeContact, setActiveContact] = useState<ChatContact | null>(null);
 
   const [messages, setMessages] = useState<Record<string, ChatMessage[]>>(() => {
-    const saved = safeStorage.getItem('akram_whatsapp_messages');
+    const saved = safeStorage.getItem(STORAGE_KEYS.messages);
     try {
       return saved ? JSON.parse(saved) : initialMessages;
     } catch {
@@ -446,7 +177,7 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
   });
 
   const [callHistory, setCallHistory] = useState<CallRecord[]>(() => {
-    const saved = safeStorage.getItem('akram_whatsapp_calls');
+    const saved = safeStorage.getItem(STORAGE_KEYS.calls);
     try {
       return saved ? JSON.parse(saved) : initialCalls;
     } catch {
@@ -454,7 +185,14 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   });
 
-  const [stories, setStories] = useState<StatusStory[]>(initialStories);
+  const [stories, setStories] = useState<StatusStory[]>(() => {
+    const saved = safeStorage.getItem(STORAGE_KEYS.stories);
+    try {
+      return saved ? JSON.parse(saved) : initialStories;
+    } catch {
+      return initialStories;
+    }
+  });
   const [activeTab, setActiveTab] = useState<'chats' | 'status' | 'calls' | 'settings'>('chats');
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
   const [callSession, setCallSession] = useState<CallSession | null>(null);
@@ -463,10 +201,25 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [activeStoryIndex, setActiveStoryIndex] = useState<number | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Persist messages & contacts safely
+  const [isAddStatusModalOpen, setIsAddStatusModalOpen] = useState(false);
+  const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
+  // Session token is held strictly in React state memory (never stored in localStorage/sessionStorage)
+  const [authToken, setAuthToken] = useState<string | null>(null);
+  const [verifiedPhone, setVerifiedPhone] = useState<string | null>(null);
+  const [isAuthScreenOpen, setIsAuthScreenOpen] = useState<boolean>(true);
+
+  // Persist user data safely
   useEffect(() => {
     try {
-      safeStorage.setItem('akram_whatsapp_messages', JSON.stringify(messages));
+      safeStorage.setItem(STORAGE_KEYS.profile, JSON.stringify(userProfile));
+    } catch {
+      // ignore
+    }
+  }, [userProfile]);
+
+  useEffect(() => {
+    try {
+      safeStorage.setItem(STORAGE_KEYS.messages, JSON.stringify(messages));
     } catch {
       // ignore
     }
@@ -474,11 +227,27 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   useEffect(() => {
     try {
-      safeStorage.setItem('akram_whatsapp_contacts', JSON.stringify(contacts));
+      safeStorage.setItem(STORAGE_KEYS.contacts, JSON.stringify(contacts));
     } catch {
       // ignore
     }
   }, [contacts]);
+
+  useEffect(() => {
+    try {
+      safeStorage.setItem(STORAGE_KEYS.calls, JSON.stringify(callHistory));
+    } catch {
+      // ignore
+    }
+  }, [callHistory]);
+
+  useEffect(() => {
+    try {
+      safeStorage.setItem(STORAGE_KEYS.stories, JSON.stringify(stories));
+    } catch {
+      // ignore
+    }
+  }, [stories]);
 
   // Synchronize HTML dark class for theme
   useEffect(() => {
@@ -497,12 +266,127 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setTheme(prev => (prev === 'dark' ? 'light' : 'dark'));
   }, []);
 
+  const createAvatarFromInitials = useCallback((name: string, color: string) => {
+    const cleaned = name.trim();
+    const label = cleaned ? cleaned.slice(0, 4) : 'أكرم';
+    return createSvgAvatar(label, color);
+  }, []);
+
+  const updateUserProfile = useCallback(
+    (updates: Partial<UserProfile>) => {
+      setUserProfile(prev => {
+        const next: UserProfile = {
+          ...prev,
+          ...updates,
+          name: updates.name !== undefined ? updates.name.trim() || prev.name : prev.name,
+          phone: updates.phone !== undefined ? updates.phone.trim() || prev.phone : prev.phone,
+          about: updates.about !== undefined ? updates.about.trim() : prev.about,
+        };
+
+        // Keep user's own status stories synchronized with updated profile name & avatar
+        setStories(currStories =>
+          currStories.map(story =>
+            story.contactId === prev.id
+              ? {
+                  ...story,
+                  contactName: `حالتي (${next.name})`,
+                  contactAvatar: next.avatar,
+                }
+              : story
+          )
+        );
+
+        return next;
+      });
+    },
+    []
+  );
+
+  const resetUserProfile = useCallback(() => {
+    setUserProfile(initialUserProfile);
+    setStories(currStories =>
+      currStories.map(story =>
+        story.contactId === initialUserProfile.id
+          ? {
+              ...story,
+              contactName: `حالتي (${initialUserProfile.name})`,
+              contactAvatar: initialUserProfile.avatar,
+            }
+          : story
+      )
+    );
+  }, []);
+
+  const clearAllAppData = useCallback(() => {
+    setContacts([]);
+    setMessages({});
+    setCallHistory([]);
+    setStories([]);
+    setActiveContact(null);
+    setActiveStoryIndex(null);
+    setSearchQuery('');
+    setUserProfile(initialUserProfile);
+    try {
+      Object.values(STORAGE_KEYS).forEach(key => {
+        window.localStorage?.removeItem(key);
+      });
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const completePhoneAuth = useCallback(
+    (token: string, phone: string, displayName?: string) => {
+      setAuthToken(token);
+      setVerifiedPhone(phone);
+      setIsAuthScreenOpen(false);
+      updateUserProfile({
+        phone,
+        ...(displayName && displayName.trim() ? { name: displayName.trim() } : {}),
+      });
+    },
+    [updateUserProfile]
+  );
+
+  const logoutAuth = useCallback(async () => {
+    if (authToken) {
+      try {
+        await fetch('/api/auth/logout', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${authToken}`,
+          },
+        });
+      } catch {
+        // Ignore network errors during logout cleanup
+      }
+    }
+    setAuthToken(null);
+    setVerifiedPhone(null);
+    setIsAuthScreenOpen(true);
+  }, [authToken]);
+
   const openSafetyModal = useCallback(
     (contact?: ChatContact) => {
-      setSelectedContactForSafety(contact || activeContact || contacts[0]);
+      if (contact) {
+        setSelectedContactForSafety(contact);
+      } else {
+        setSelectedContactForSafety({
+          id: userProfile.id,
+          name: userProfile.name,
+          phone: userProfile.phone,
+          avatar: userProfile.avatar,
+          about: userProfile.about,
+          unreadCount: 0,
+          isOnline: userProfile.status === 'online',
+          lastSeen: userProfile.status === 'online' ? 'متصل الآن' : 'غير متصل',
+          safetyNumber: userProfile.safetyNumber,
+          publicKeyFingerprint: 'ecdsa-p256:sha256:akram-local-identity-key',
+        });
+      }
       setIsSafetyModalOpen(true);
     },
-    [activeContact, contacts]
+    [userProfile]
   );
 
   const markStoryViewed = useCallback((storyId: string) => {
@@ -514,8 +398,6 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return prev.map(s => (s.id === storyId ? { ...s, viewed: true } : s));
     });
   }, []);
-
-  const [isAddStatusModalOpen, setIsAddStatusModalOpen] = useState(false);
 
   const replyToStory = useCallback(
     async (contactId: string, storyText: string, replyMessage: string) => {
@@ -565,17 +447,7 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
             [contactId]: list.map(m => (m.id === newMsg.id ? { ...m, status: 'delivered' } : m)),
           };
         });
-      }, 700);
-
-      setTimeout(() => {
-        setMessages(prev => {
-          const list = prev[contactId] || [];
-          return {
-            ...prev,
-            [contactId]: list.map(m => (m.id === newMsg.id ? { ...m, status: 'read' } : m)),
-          };
-        });
-      }, 1500);
+      }, 500);
     },
     [contacts, setActiveContact, userProfile.id]
   );
@@ -753,60 +625,7 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
             [contactId]: list.map(m => (m.id === newMsg.id ? { ...m, status: 'delivered' } : m)),
           };
         });
-      }, 700);
-
-      setTimeout(() => {
-        setMessages(prev => {
-          const list = prev[contactId] || [];
-          return {
-            ...prev,
-            [contactId]: list.map(m => (m.id === newMsg.id ? { ...m, status: 'read' } : m)),
-          };
-        });
-      }, 1500);
-
-      // Automated simulated response for interactive testing
-      if (activeContact.id !== 'contact_security_group') {
-        setTimeout(async () => {
-          const responses = [
-            'تم استلام رسالتك المشفرة وفك شفرتها بنجاح 🔒✅',
-            'أؤكد لك أن التشفير يعمل بأعلى دقة ومطابق لبروتوكول الأمان.',
-            'ممتاز! يمكننا أيضاً إجراء مكالمة سريعة إذا كنت متاحاً.',
-            'تمام، شكراً لمشاركتك التفاصيل.',
-            'الرسالة واضحة تماماً، كل شيء يعمل بسلاسة!',
-          ];
-          const replyText = responses[Math.floor(Math.random() * responses.length)];
-          let replyEncrypted: { ciphertext: string; iv: string; algorithm: string } | undefined;
-          try {
-            replyEncrypted = await cryptoService.encrypt(replyText, contactId);
-          } catch {
-            // fallback
-          }
-
-          const replyMsg: ChatMessage = {
-            id: `reply_${Date.now()}`,
-            senderId: contactId,
-            receiverId: userProfile.id,
-            content: replyText,
-            encryptedPayload: replyEncrypted,
-            timestamp: Date.now(),
-            status: 'read',
-            type: 'text',
-            isEncrypted: true,
-          };
-
-          setMessages(prev => ({
-            ...prev,
-            [contactId]: [...(prev[contactId] || []), replyMsg],
-          }));
-
-          try {
-            audioService.playReceivedSound();
-          } catch {
-            // fallback
-          }
-        }, 2800);
-      }
+      }, 500);
     },
     [activeContact, userProfile.id]
   );
@@ -826,43 +645,6 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
       contact,
       isIncoming: false,
       isConnecting: true,
-      isMuted: false,
-      isVideoOff: false,
-      isSpeakerOn: true,
-    });
-
-    setTimeout(() => {
-      setCallSession(prev => {
-        if (!prev || !prev.isActive || prev.isIncoming) return prev;
-        try {
-          audioService.playCallConnected();
-        } catch {
-          // fallback
-        }
-        return {
-          ...prev,
-          isConnecting: false,
-          connectedAt: Date.now(),
-        };
-      });
-    }, 3500);
-  }, []);
-
-  /**
-   * Demo Incoming Call trigger
-   */
-  const triggerIncomingCallDemo = useCallback((contact: ChatContact, type: CallType) => {
-    try {
-      audioService.startIncomingRingtone();
-    } catch {
-      // fallback
-    }
-    setCallSession({
-      isActive: true,
-      type,
-      contact,
-      isIncoming: true,
-      isConnecting: false,
       isMuted: false,
       isVideoOff: false,
       isSpeakerOn: true,
@@ -940,7 +722,6 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
       stories,
       callSession,
       startCall,
-      triggerIncomingCallDemo,
       answerCall,
       endCall,
       toggleMute,
@@ -964,6 +745,19 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setIsAddStatusModalOpen,
       deleteChat,
       deleteMessage,
+      updateUserProfile,
+      resetUserProfile,
+      clearAllAppData,
+      isProfileModalOpen,
+      setIsProfileModalOpen,
+      createAvatarFromInitials,
+      authToken,
+      isPhoneVerified: Boolean(authToken && verifiedPhone),
+      verifiedPhone,
+      isAuthScreenOpen,
+      setIsAuthScreenOpen,
+      completePhoneAuth,
+      logoutAuth,
     }),
     [
       userProfile,
@@ -976,7 +770,6 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
       stories,
       callSession,
       startCall,
-      triggerIncomingCallDemo,
       answerCall,
       endCall,
       toggleMute,
@@ -996,6 +789,16 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
       isAddStatusModalOpen,
       deleteChat,
       deleteMessage,
+      updateUserProfile,
+      resetUserProfile,
+      clearAllAppData,
+      isProfileModalOpen,
+      createAvatarFromInitials,
+      authToken,
+      verifiedPhone,
+      isAuthScreenOpen,
+      completePhoneAuth,
+      logoutAuth,
     ]
   );
 

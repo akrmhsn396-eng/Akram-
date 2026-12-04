@@ -27,7 +27,6 @@ export const CallModal: React.FC = () => {
   const [callDuration, setCallDuration] = useState<number>(0);
   const [isFullScreen, setIsFullScreen] = useState(false);
   const [audioLevel, setAudioLevel] = useState<number>(0);
-  const [remoteAudioLevel, setRemoteAudioLevel] = useState<number>(20);
   const [videoLayout, setVideoLayout] = useState<'grid' | 'pip' | 'swap'>('grid');
   const animationFrameRef = useRef<number | null>(null);
 
@@ -53,15 +52,6 @@ export const CallModal: React.FC = () => {
     return () => {
       if (interval) clearInterval(interval);
     };
-  }, [callSession?.connectedAt]);
-
-  // Simulated remote audio pulsing for realistic speech waves
-  useEffect(() => {
-    if (!callSession?.connectedAt) return;
-    const interval = setInterval(() => {
-      setRemoteAudioLevel(Math.floor(20 + Math.random() * 60));
-    }, 400);
-    return () => clearInterval(interval);
   }, [callSession?.connectedAt]);
 
   // Request actual camera and microphone media streams
@@ -293,32 +283,18 @@ export const CallModal: React.FC = () => {
                     {/* PARTY 1: REMOTE CONTACT STREAM */}
                     <div className="relative w-full h-full rounded-2xl overflow-hidden bg-[#182229] border border-[#222d34] flex items-center justify-center shadow-lg group">
                       <div className="w-full h-full relative flex items-center justify-center bg-gradient-to-b from-[#111b21] to-[#1f2c34]">
-                        {/* Remote Avatar and Video Canvas Simulation */}
+                        {/* Remote Avatar and Encrypted Connection Indicator */}
                         <div className="relative flex flex-col items-center justify-center">
-                          <div
-                            className="w-28 sm:w-36 h-28 sm:h-36 rounded-full ring-4 ring-[#00a884] overflow-hidden shadow-2xl transition-transform duration-200"
-                            style={{
-                              transform: `scale(${1 + remoteAudioLevel * 0.002})`,
-                              boxShadow: `0 0 ${15 + remoteAudioLevel * 0.4}px rgba(0, 168, 132, 0.4)`,
-                            }}
-                          >
+                          <div className="w-28 sm:w-36 h-28 sm:h-36 rounded-full ring-4 ring-[#00a884] overflow-hidden shadow-2xl">
                             <img
                               src={contact.avatar}
                               alt={contact.name}
                               className="w-full h-full object-cover"
                             />
                           </div>
-                          {/* Live Speech Wave */}
-                          <div className="flex items-center gap-1 h-4 mt-3">
-                            {[15, 30, 45, 60, 35, 50, 20].map((h, i) => (
-                              <div
-                                key={i}
-                                className="w-1 bg-[#00a884] rounded-full transition-all duration-100"
-                                style={{
-                                  height: `${Math.max(20, (h * remoteAudioLevel) / 60)}%`,
-                                }}
-                              />
-                            ))}
+                          <div className="flex items-center gap-1.5 mt-3 text-[11px] text-[#8696a0]">
+                            <Lock className="w-3 h-3 text-[#00a884]" />
+                            <span>{isConnecting ? 'بانتظار رد الطرف الآخر...' : 'قناة فيديو مشفرة'}</span>
                           </div>
                         </div>
 
@@ -363,7 +339,7 @@ export const CallModal: React.FC = () => {
                             />
                           </div>
                           <span className="text-xs text-[#8696a0]">
-                            {isVideoOff ? 'الكاميرا مغلقة مؤقتاً' : 'أنت (أكرم حسن)'}
+                            {isVideoOff ? 'الكاميرا مغلقة مؤقتاً' : `أنت (${userProfile.name})`}
                           </span>
                         </div>
                       )}
@@ -376,7 +352,7 @@ export const CallModal: React.FC = () => {
                       </div>
 
                       <div className="absolute bottom-3 right-3 text-[10px] text-[#8696a0] bg-black/60 px-2 py-0.5 rounded backdrop-blur-md">
-                        {hasMediaPermission ? 'كاميرا حية مباشرة' : 'كاميرا افتراضية'}
+                        {hasMediaPermission ? 'كاميرا حية مباشرة' : 'الكاميرا متوقفة'}
                       </div>
                     </div>
                   </div>
@@ -390,13 +366,7 @@ export const CallModal: React.FC = () => {
                       {videoLayout === 'pip' ? (
                         /* Remote in Main */
                         <div className="flex flex-col items-center justify-center text-center">
-                          <div
-                            className="w-36 sm:w-48 h-36 sm:h-48 rounded-full ring-4 ring-[#00a884] overflow-hidden shadow-2xl mb-4 transition-transform duration-200"
-                            style={{
-                              transform: `scale(${1 + remoteAudioLevel * 0.002})`,
-                              boxShadow: `0 0 ${20 + remoteAudioLevel * 0.5}px rgba(0, 168, 132, 0.4)`,
-                            }}
-                          >
+                          <div className="w-36 sm:w-48 h-36 sm:h-48 rounded-full ring-4 ring-[#00a884] overflow-hidden shadow-2xl mb-4">
                             <img
                               src={contact.avatar}
                               alt={contact.name}

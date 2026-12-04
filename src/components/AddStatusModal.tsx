@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { useChat } from '../context/ChatContext';
-import { X, Send, Palette, Lock, Image as ImageIcon, Video, Film, Sparkles } from 'lucide-react';
+import { X, Send, Palette, Lock, Image as ImageIcon, Film, Upload } from 'lucide-react';
 
 export const AddStatusModal: React.FC = () => {
   const { isAddStatusModalOpen, setIsAddStatusModalOpen, addStatusStory } = useChat();
@@ -8,7 +8,11 @@ export const AddStatusModal: React.FC = () => {
   const [text, setText] = useState('');
   const [selectedBg, setSelectedBg] = useState('from-emerald-700 to-teal-900');
   const [mediaUrl, setMediaUrl] = useState('');
-  const [videoDuration, setVideoDuration] = useState<number>(30); // Default 30s, up to 180s (3 mins)
+  const [videoDuration, setVideoDuration] = useState<number>(15);
+  const [mediaError, setMediaError] = useState<string | null>(null);
+
+  const imageInputRef = useRef<HTMLInputElement>(null);
+  const videoInputRef = useRef<HTMLInputElement>(null);
 
   const bgOptions = [
     { label: 'زمردي واتساب', gradient: 'from-emerald-700 to-teal-900' },
@@ -19,37 +23,80 @@ export const AddStatusModal: React.FC = () => {
     { label: 'فحمي داكن', gradient: 'from-slate-800 to-slate-950' },
   ];
 
-  const sampleImages = [
-    'https://images.unsplash.com/photo-1526374965328-7f61d4dc18c5?w=800&auto=format&fit=crop&q=80',
-    'https://images.unsplash.com/photo-1550751827-4bd374c3f58b?w=800&auto=format&fit=crop&q=80',
-    'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=800&auto=format&fit=crop&q=80',
-  ];
-
-  const sampleVideos = [
-    { title: 'مشهد طبيعي ومحاكاة تقنية (15 ثانية)', url: 'https://assets.mixkit.co/videos/preview/mixkit-digital-animation-of-screens-and-numbers-31910-large.mp4', duration: 15 },
-    { title: 'جولة في كود الأمان وتشفير البيانات (45 ثانية)', url: 'https://assets.mixkit.co/videos/preview/mixkit-hands-typing-on-a-laptop-keyboard-close-up-4593-large.mp4', duration: 45 },
-    { title: 'فيديو توضيحي طويل (دقيقة ونصف - 90 ثانية)', url: 'https://assets.mixkit.co/videos/preview/mixkit-futuristic-city-with-flying-vehicles-41584-large.mp4', duration: 90 },
-    { title: 'فيديو الحالة الكامل (3 دقائق - 180 ثانية)', url: 'https://assets.mixkit.co/videos/preview/mixkit-software-developer-working-late-at-night-42861-large.mp4', duration: 180 },
-  ];
-
   if (!isAddStatusModalOpen) return null;
+
+  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setMediaError('يرجى اختيار ملف صورة صالح.');
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setMediaUrl(reader.result);
+        setMediaError(null);
+      }
+    };
+    reader.onerror = () => setMediaError('تعذر قراءة الصورة المختارة.');
+    reader.readAsDataURL(file);
+  };
+
+  const handleVideoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('video/')) {
+      setMediaError('يرجى اختيار ملف فيديو صالح.');
+      return;
+    }
+
+    const objectUrl = URL.createObjectURL(file);
+    const probe = document.createElement('video');
+    probe.preload = 'metadata';
+    probe.onloadedmetadata = () => {
+      const durationSec = Math.round(probe.duration || 15);
+      if (durationSec > 180) {
+        URL.revokeObjectURL(objectUrl);
+        setMediaError('الحد الأقصى لمدة فيديو الحالة هو 3 دقائق (180 ثانية).');
+        setMediaUrl('');
+        return;
+      }
+      setVideoDuration(Math.max(1, durationSec));
+      setMediaUrl(objectUrl);
+      setMediaError(null);
+    };
+    probe.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      setMediaError('تعذر قراءة بيانات مقطع الفيديو.');
+    };
+    probe.src = objectUrl;
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (mediaType === 'text' && !text.trim()) return;
-    if (mediaType === 'image' && !mediaUrl) return;
-    if (mediaType === 'video' && !mediaUrl) return;
+    if (mediaType === 'image' && !mediaUrl) {
+      setMediaError('يرجى اختيار صورة من جهازك أولاً.');
+      return;
+    }
+    if (mediaType === 'video' && !mediaUrl) {
+      setMediaError('يرجى اختيار مقطع فيديو من جهازك أولاً.');
+      return;
+    }
 
     if (mediaType === 'image') {
-      addStatusStory(text.trim() || 'صورة حالة مشفرة', selectedBg, mediaUrl, undefined, 'image');
+      addStatusStory(text.trim() || 'صورة حالة', selectedBg, mediaUrl, undefined, 'image');
     } else if (mediaType === 'video') {
-      addStatusStory(text.trim() || 'مقطع فيديو مشفر (حتى 3 دقائق)', selectedBg, undefined, mediaUrl, 'video', videoDuration);
+      addStatusStory(text.trim() || 'فيديو حالة', selectedBg, undefined, mediaUrl, 'video', videoDuration);
     } else {
       addStatusStory(text.trim(), selectedBg);
     }
 
     setText('');
     setMediaUrl('');
+    setMediaError(null);
     setMediaType('text');
     setIsAddStatusModalOpen(false);
   };
@@ -75,7 +122,11 @@ export const AddStatusModal: React.FC = () => {
         <div className="flex items-center bg-[#111b21] p-1 rounded-xl my-3 text-xs font-medium">
           <button
             type="button"
-            onClick={() => { setMediaType('text'); setMediaUrl(''); }}
+            onClick={() => {
+              setMediaType('text');
+              setMediaUrl('');
+              setMediaError(null);
+            }}
             className={`flex-1 py-2 rounded-lg transition-all flex items-center justify-center gap-1.5 ${
               mediaType === 'text' ? 'bg-[#00a884] text-white shadow-sm' : 'text-[#8696a0] hover:text-[#d1d7db]'
             }`}
@@ -85,7 +136,11 @@ export const AddStatusModal: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={() => { setMediaType('image'); setMediaUrl(sampleImages[0]); }}
+            onClick={() => {
+              setMediaType('image');
+              setMediaUrl('');
+              setMediaError(null);
+            }}
             className={`flex-1 py-2 rounded-lg transition-all flex items-center justify-center gap-1.5 ${
               mediaType === 'image' ? 'bg-[#00a884] text-white shadow-sm' : 'text-[#8696a0] hover:text-[#d1d7db]'
             }`}
@@ -95,7 +150,11 @@ export const AddStatusModal: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={() => { setMediaType('video'); setMediaUrl(sampleVideos[0].url); setVideoDuration(sampleVideos[0].duration); }}
+            onClick={() => {
+              setMediaType('video');
+              setMediaUrl('');
+              setMediaError(null);
+            }}
             className={`flex-1 py-2 rounded-lg transition-all flex items-center justify-center gap-1.5 ${
               mediaType === 'video' ? 'bg-[#00a884] text-white shadow-sm' : 'text-[#8696a0] hover:text-[#d1d7db]'
             }`}
@@ -128,66 +187,72 @@ export const AddStatusModal: React.FC = () => {
                 className="w-full h-full object-cover opacity-85"
               />
               <span className="absolute bottom-2 left-2 px-2 py-0.5 rounded bg-black/70 text-[10px] text-white font-mono">
-                🎥 فيديو ({Math.floor(videoDuration / 60)}:{(videoDuration % 60).toString().padStart(2, '0')})
+                {Math.floor(videoDuration / 60)}:{(videoDuration % 60).toString().padStart(2, '0')}
               </span>
             </div>
           )}
 
           <div className="relative z-10 bg-black/40 backdrop-blur-xs px-4 py-2 rounded-xl max-w-[90%]">
             <p className="text-sm sm:text-base font-bold text-white leading-relaxed break-words">
-              {text || (mediaType === 'video' ? 'مقطع فيديو مشفر' : mediaType === 'image' ? 'صورة حالة' : 'اكتب نص حالتك هنا...')}
+              {text ||
+                (mediaType === 'video'
+                  ? mediaUrl
+                    ? 'معاينة الفيديو'
+                    : 'اختر فيديو من جهازك (حتى 3 دقائق)'
+                  : mediaType === 'image'
+                  ? mediaUrl
+                    ? 'معاينة الصورة'
+                    : 'اختر صورة من جهازك'
+                  : 'اكتب نص حالتك هنا...')}
             </p>
           </div>
         </div>
 
+        {mediaError && (
+          <div className="mb-3 p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/40 text-xs text-rose-200 text-center">
+            {mediaError}
+          </div>
+        )}
+
         <form onSubmit={handleSubmit} className="space-y-4">
-          {/* Media Type Specific Selectors */}
+          {/* Device Upload Pickers */}
           {mediaType === 'image' && (
             <div>
-              <span className="text-xs text-[#8696a0] block mb-1.5">اختر صورة جاهزة:</span>
-              <div className="grid grid-cols-3 gap-2">
-                {sampleImages.map((img, idx) => (
-                  <div
-                    key={idx}
-                    onClick={() => setMediaUrl(img)}
-                    className={`h-16 rounded-xl overflow-hidden border-2 cursor-pointer transition-all ${
-                      mediaUrl === img ? 'border-[#00a884] scale-105 shadow-lg' : 'border-transparent opacity-60 hover:opacity-100'
-                    }`}
-                  >
-                    <img src={img} alt="sample" className="w-full h-full object-cover" />
-                  </div>
-                ))}
-              </div>
+              <input
+                ref={imageInputRef}
+                type="file"
+                accept="image/*"
+                onChange={handleImageUpload}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => imageInputRef.current?.click()}
+                className="w-full py-2.5 px-3 rounded-xl bg-[#111b21] hover:bg-[#1a272f] border border-dashed border-[#00a884]/60 text-xs text-[#00a884] font-semibold flex items-center justify-center gap-2 transition-colors"
+              >
+                <Upload className="w-4 h-4" />
+                <span>{mediaUrl ? 'تغيير الصورة المختارة' : 'اختيار صورة من جهازك'}</span>
+              </button>
             </div>
           )}
 
           {mediaType === 'video' && (
-            <div className="space-y-2">
-              <span className="text-xs text-[#8696a0] block font-medium">اختر مقطع فيديو (يدعم حتى 3 دقائق):</span>
-              <div className="space-y-1.5 max-h-40 overflow-y-auto">
-                {sampleVideos.map((vid, idx) => (
-                  <div
-                    key={idx}
-                    onClick={() => {
-                      setMediaUrl(vid.url);
-                      setVideoDuration(vid.duration);
-                    }}
-                    className={`p-2.5 rounded-xl border cursor-pointer transition-all flex items-center justify-between text-xs ${
-                      mediaUrl === vid.url
-                        ? 'bg-[#00a884]/20 border-[#00a884] text-white font-semibold'
-                        : 'bg-[#111b21] border-[#374248] text-[#8696a0] hover:text-[#d1d7db]'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2 truncate">
-                      <Film className="w-4 h-4 text-[#00a884] shrink-0" />
-                      <span className="truncate">{vid.title}</span>
-                    </div>
-                    <span className="font-mono text-[10px] bg-black/40 px-2 py-0.5 rounded shrink-0">
-                      {Math.floor(vid.duration / 60)}:{(vid.duration % 60).toString().padStart(2, '0')}
-                    </span>
-                  </div>
-                ))}
-              </div>
+            <div>
+              <input
+                ref={videoInputRef}
+                type="file"
+                accept="video/*"
+                onChange={handleVideoUpload}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => videoInputRef.current?.click()}
+                className="w-full py-2.5 px-3 rounded-xl bg-[#111b21] hover:bg-[#1a272f] border border-dashed border-[#00a884]/60 text-xs text-[#00a884] font-semibold flex items-center justify-center gap-2 transition-colors"
+              >
+                <Upload className="w-4 h-4" />
+                <span>{mediaUrl ? 'تغيير مقطع الفيديو' : 'اختيار فيديو من جهازك (حتى 3 دقائق)'}</span>
+              </button>
             </div>
           )}
 

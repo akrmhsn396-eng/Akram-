@@ -10,20 +10,24 @@ import {
   ShieldCheck,
   Moon,
   Sun,
-  PhoneCall,
   Video,
   Check,
   CheckCheck,
   PhoneIncoming,
   PhoneOutgoing,
   PhoneMissed,
-  ArrowRight,
   Lock,
   Maximize,
   Minimize,
   Download,
   Smartphone,
   Eye,
+  Pencil,
+  Camera,
+  LogIn,
+  LogOut,
+  Trash2,
+  AlertTriangle,
 } from 'lucide-react';
 import { ChatContact, CallRecord } from '../types/chat';
 import { useFullscreen } from '../hooks/useFullscreen';
@@ -54,17 +58,24 @@ export const Sidebar: React.FC = () => {
     theme,
     toggleTheme,
     startCall,
-    triggerIncomingCallDemo,
     openSafetyModal,
     addContact,
     setActiveStoryIndex,
     searchQuery,
     setSearchQuery,
     setIsAddStatusModalOpen,
+    updateUserProfile,
+    clearAllAppData,
+    setIsProfileModalOpen,
+    isPhoneVerified,
+    verifiedPhone,
+    setIsAuthScreenOpen,
+    logoutAuth,
   } = useChat();
 
   const [filterType, setFilterType] = useState<'all' | 'unread' | 'groups'>('all');
   const [isAddContactModalOpen, setIsAddContactModalOpen] = useState(false);
+  const [isClearDataModalOpen, setIsClearDataModalOpen] = useState(false);
   const [newContactName, setNewContactName] = useState('');
   const [newContactPhone, setNewContactPhone] = useState('');
   const [showIOSModal, setShowIOSModal] = useState(false);
@@ -151,16 +162,27 @@ export const Sidebar: React.FC = () => {
       <header className="h-16 px-4 flex items-center justify-between bg-[#202c33] dark:bg-[#202c33] text-[#aebac1] border-b border-[#222d34] dark:border-[#222d34] safe-pt">
         {/* User Brand & Identity */}
         <div className="flex items-center gap-3">
-          <div className="relative cursor-pointer" onClick={() => setActiveTab('settings')}>
+          <div
+            className="relative cursor-pointer"
+            onClick={() => setIsProfileModalOpen(true)}
+            title="تعديل الملف الشخصي"
+          >
             <img
               src={userProfile.avatar}
               alt={userProfile.name}
               className="w-10 h-10 rounded-full object-cover ring-2 ring-[#00a884]/40"
             />
-            <span className="absolute bottom-0 left-0 w-2.5 h-2.5 rounded-full bg-[#00a884] ring-2 ring-[#202c33]" />
+            <span
+              className={`absolute bottom-0 left-0 w-2.5 h-2.5 rounded-full ring-2 ring-[#202c33] ${
+                userProfile.status === 'online' ? 'bg-[#00a884]' : 'bg-[#8696a0]'
+              }`}
+            />
           </div>
 
-          <div className="flex flex-col">
+          <div
+            className="flex flex-col cursor-pointer"
+            onClick={() => setActiveTab('settings')}
+          >
             <span className="text-sm font-bold text-[#e9edef] tracking-wide flex items-center gap-1.5">
               واتساب أكرم
               <span className="text-[10px] font-normal px-1.5 py-0.5 rounded bg-[#00a884]/20 text-[#00a884] border border-[#00a884]/30 flex items-center gap-1">
@@ -169,12 +191,12 @@ export const Sidebar: React.FC = () => {
               </span>
             </span>
             <span className="text-[11px] text-[#8696a0] truncate max-w-[140px]">
-              {userProfile.name}
+              {userProfile.name} · {userProfile.status === 'online' ? 'متصل' : 'مخفي'}
             </span>
           </div>
         </div>
 
-        {/* Action Buttons: Fullscreen, Theme, Call Demo, New Chat */}
+        {/* Action Buttons: Fullscreen, Theme, New Chat */}
         <div className="flex items-center gap-1 text-[#aebac1]">
           {/* Fullscreen Button */}
           <button
@@ -195,15 +217,6 @@ export const Sidebar: React.FC = () => {
               <Download className="w-4 h-4" />
             </button>
           )}
-
-          {/* Test Incoming Call button */}
-          <button
-            onClick={() => triggerIncomingCallDemo(contacts[0], 'video')}
-            title="تجربة تلقي مكالمة واردة"
-            className="p-2 hover:bg-[#374248] rounded-full text-[#00a884] transition-colors"
-          >
-            <PhoneCall className="w-4 h-4" />
-          </button>
 
           {/* Theme Toggle */}
           <button
@@ -407,8 +420,28 @@ export const Sidebar: React.FC = () => {
               })}
 
               {filteredContacts.length === 0 && (
-                <div className="p-8 text-center text-[#8696a0] text-sm">
-                  لا توجد محادثات تطابق بحثك.
+                <div className="p-8 text-center text-[#8696a0] text-sm space-y-3">
+                  {contacts.length === 0 ? (
+                    <>
+                      <MessageSquare className="w-10 h-10 mx-auto text-[#00a884]/70" />
+                      <div>
+                        <p className="text-[#e9edef] font-semibold">لا توجد محادثات بعد</p>
+                        <p className="text-xs text-[#8696a0] mt-1">
+                          أضف جهة اتصال جديدة لبدء محادثة مشفرة.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setIsAddContactModalOpen(true)}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#00a884] hover:bg-[#008f6f] text-white text-xs font-semibold transition-colors"
+                      >
+                        <Plus className="w-4 h-4" />
+                        <span>بدء محادثة جديدة</span>
+                      </button>
+                    </>
+                  ) : (
+                    <span>لا توجد محادثات تطابق بحثك.</span>
+                  )}
                 </div>
               )}
             </div>
@@ -489,40 +522,48 @@ export const Sidebar: React.FC = () => {
               </span>
 
               <div className="space-y-1">
-                {stories.filter(s => s.contactId !== userProfile.id).map(story => {
-                  const storyIndex = stories.findIndex(s => s.id === story.id);
-                  return (
-                    <div
-                      key={story.id}
-                      onClick={() => setActiveStoryIndex(storyIndex)}
-                      className="flex items-center justify-between p-2 rounded-xl hover:bg-[#202c33] cursor-pointer transition-colors"
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div className="relative">
-                          <img
-                            src={story.contactAvatar}
-                            alt={story.contactName}
-                            className={`w-12 h-12 rounded-full object-cover ring-2 ${
-                              story.viewed ? 'ring-[#8696a0]/40' : 'ring-[#00a884]'
-                            }`}
-                          />
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <span className="text-sm font-medium text-[#e9edef] block truncate">
-                            {story.contactName}
-                          </span>
-                          <span className="text-xs text-[#8696a0] tabular-nums">
-                            {formatCallTime(story.timestamp)}
-                          </span>
-                        </div>
-                      </div>
+                {stories.filter(s => s.contactId !== userProfile.id).length === 0 ? (
+                  <p className="text-xs text-[#8696a0] text-center py-6">
+                    لا توجد تحديثات حالة من جهات الاتصال بعد
+                  </p>
+                ) : (
+                  stories
+                    .filter(s => s.contactId !== userProfile.id)
+                    .map(story => {
+                      const storyIndex = stories.findIndex(s => s.id === story.id);
+                      return (
+                        <div
+                          key={story.id}
+                          onClick={() => setActiveStoryIndex(storyIndex)}
+                          className="flex items-center justify-between p-2 rounded-xl hover:bg-[#202c33] cursor-pointer transition-colors"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="relative">
+                              <img
+                                src={story.contactAvatar}
+                                alt={story.contactName}
+                                className={`w-12 h-12 rounded-full object-cover ring-2 ${
+                                  story.viewed ? 'ring-[#8696a0]/40' : 'ring-[#00a884]'
+                                }`}
+                              />
+                            </div>
+                            <div className="flex-1 min-w-0">
+                              <span className="text-sm font-medium text-[#e9edef] block truncate">
+                                {story.contactName}
+                              </span>
+                              <span className="text-xs text-[#8696a0] tabular-nums">
+                                {formatCallTime(story.timestamp)}
+                              </span>
+                            </div>
+                          </div>
 
-                      <span className="text-[10px] text-[#00a884] bg-[#00a884]/15 px-2 py-0.5 rounded-full font-medium">
-                        {story.viewed ? 'تمت المشاهدة' : 'جديدة'}
-                      </span>
-                    </div>
-                  );
-                })}
+                          <span className="text-[10px] text-[#00a884] bg-[#00a884]/15 px-2 py-0.5 rounded-full font-medium">
+                            {story.viewed ? 'تمت المشاهدة' : 'جديدة'}
+                          </span>
+                        </div>
+                      );
+                    })
+                )}
               </div>
             </div>
           </div>
@@ -535,69 +576,72 @@ export const Sidebar: React.FC = () => {
               <span className="text-xs font-semibold text-[#00a884] uppercase tracking-wider">
                 سجل المكالمات المشفرة
               </span>
-              <button
-                onClick={() => triggerIncomingCallDemo(contacts[0], 'audio')}
-                className="text-xs text-[#00a884] hover:underline flex items-center gap-1"
-              >
-                <PhoneCall className="w-3.5 h-3.5" />
-                مكالمة واردة تجريبية
-              </button>
             </div>
 
             <div className="divide-y divide-[#222d34]">
-              {callHistory.map(call => (
-                <div
-                  key={call.id}
-                  className="flex items-center justify-between py-3 px-2 hover:bg-[#202c33] rounded-lg transition-colors"
-                >
-                  <div className="flex items-center gap-3">
-                    <img
-                      src={call.contactAvatar}
-                      alt={call.contactName}
-                      className="w-10 h-10 rounded-full object-cover"
-                    />
-                    <div>
-                      <span className="text-sm font-medium text-[#e9edef] block">
-                        {call.contactName}
-                      </span>
-                      <div className="flex items-center gap-1.5 text-xs text-[#8696a0] tabular-nums mt-0.5">
-                        {call.direction === 'incoming' && (
-                          <PhoneIncoming className="w-3.5 h-3.5 text-[#00a884]" />
-                        )}
-                        {call.direction === 'outgoing' && (
-                          <PhoneOutgoing className="w-3.5 h-3.5 text-[#53bdeb]" />
-                        )}
-                        {call.direction === 'missed' && (
-                          <PhoneMissed className="w-3.5 h-3.5 text-rose-500" />
-                        )}
-                        <span>{formatCallTime(call.timestamp)}</span>
-                        {call.duration && (
-                          <span className="text-[11px] text-[#8696a0]">
-                            · {Math.floor(call.duration / 60)}:{(call.duration % 60).toString().padStart(2, '0')}
-                          </span>
-                        )}
+              {callHistory.length === 0 ? (
+                <div className="py-12 px-4 text-center text-[#8696a0] space-y-2">
+                  <Phone className="w-9 h-9 mx-auto text-[#00a884]/70" />
+                  <p className="text-sm font-semibold text-[#e9edef]">سجل المكالمات فارغ</p>
+                  <p className="text-xs text-[#8696a0]">
+                    ستظهر مكالماتك الصوتية والمرئية المشفرة هنا.
+                  </p>
+                </div>
+              ) : (
+                callHistory.map(call => (
+                  <div
+                    key={call.id}
+                    className="flex items-center justify-between py-3 px-2 hover:bg-[#202c33] rounded-lg transition-colors"
+                  >
+                    <div className="flex items-center gap-3">
+                      <img
+                        src={call.contactAvatar}
+                        alt={call.contactName}
+                        className="w-10 h-10 rounded-full object-cover"
+                      />
+                      <div>
+                        <span className="text-sm font-medium text-[#e9edef] block">
+                          {call.contactName}
+                        </span>
+                        <div className="flex items-center gap-1.5 text-xs text-[#8696a0] tabular-nums mt-0.5">
+                          {call.direction === 'incoming' && (
+                            <PhoneIncoming className="w-3.5 h-3.5 text-[#00a884]" />
+                          )}
+                          {call.direction === 'outgoing' && (
+                            <PhoneOutgoing className="w-3.5 h-3.5 text-[#53bdeb]" />
+                          )}
+                          {call.direction === 'missed' && (
+                            <PhoneMissed className="w-3.5 h-3.5 text-rose-500" />
+                          )}
+                          <span>{formatCallTime(call.timestamp)}</span>
+                          {call.duration && (
+                            <span className="text-[11px] text-[#8696a0]">
+                              · {Math.floor(call.duration / 60)}:{(call.duration % 60).toString().padStart(2, '0')}
+                            </span>
+                          )}
+                        </div>
                       </div>
                     </div>
-                  </div>
 
-                  <div className="flex items-center gap-2">
-                    <button
-                      onClick={() => {
-                        const target = contacts.find(c => c.id === call.contactId) || contacts[0];
-                        startCall(target, call.type);
-                      }}
-                      className="p-2 text-[#00a884] hover:bg-[#2a3942] rounded-full transition-colors"
-                      title={call.type === 'video' ? 'إجراء مكالمة فيديو' : 'إجراء مكالمة صوتية'}
-                    >
-                      {call.type === 'video' ? (
-                        <Video className="w-4 h-4" />
-                      ) : (
-                        <Phone className="w-4 h-4" />
-                      )}
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={() => {
+                          const target = contacts.find(c => c.id === call.contactId) || contacts[0];
+                          if (target) startCall(target, call.type);
+                        }}
+                        className="p-2 text-[#00a884] hover:bg-[#2a3942] rounded-full transition-colors"
+                        title={call.type === 'video' ? 'إجراء مكالمة فيديو' : 'إجراء مكالمة صوتية'}
+                      >
+                        {call.type === 'video' ? (
+                          <Video className="w-4 h-4" />
+                        ) : (
+                          <Phone className="w-4 h-4" />
+                        )}
+                      </button>
+                    </div>
                   </div>
-                </div>
-              ))}
+                ))
+              )}
             </div>
           </div>
         )}
@@ -605,23 +649,101 @@ export const Sidebar: React.FC = () => {
         {/* SETTINGS / SECURITY TAB */}
         {activeTab === 'settings' && (
           <div className="p-4 space-y-5">
-            {/* Akram's Profile Card */}
-            <div className="p-4 rounded-xl bg-[#202c33] border border-[#222d34] flex items-center gap-4">
-              <img
-                src={userProfile.avatar}
-                alt={userProfile.name}
-                className="w-16 h-16 rounded-full object-cover ring-2 ring-[#00a884]"
-              />
-              <div className="min-w-0">
-                <h3 className="text-base font-bold text-[#e9edef] truncate">
-                  {userProfile.name}
-                </h3>
-                <span className="text-xs text-[#00a884] block font-mono">
-                  {userProfile.phone}
-                </span>
-                <p className="text-xs text-[#8696a0] mt-1 line-clamp-2">
-                  {userProfile.about}
-                </p>
+            {/* Akram's Interactive Profile Card */}
+            <div className="p-4 rounded-xl bg-[#202c33] border border-[#222d34] space-y-3">
+              <div className="flex items-center gap-3.5">
+                <button
+                  type="button"
+                  onClick={() => setIsProfileModalOpen(true)}
+                  className="relative group shrink-0"
+                  title="تغيير الصورة أو تعديل الملف الشخصي"
+                >
+                  <img
+                    src={userProfile.avatar}
+                    alt={userProfile.name}
+                    className="w-16 h-16 rounded-full object-cover ring-2 ring-[#00a884]"
+                  />
+                  <span className="absolute bottom-0 left-0 w-6 h-6 rounded-full bg-[#00a884] text-white flex items-center justify-center shadow-md group-hover:scale-110 transition-transform">
+                    <Camera className="w-3.5 h-3.5" />
+                  </span>
+                </button>
+
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-base font-bold text-[#e9edef] truncate">
+                      {userProfile.name}
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => setIsProfileModalOpen(true)}
+                      className="px-2.5 py-1 rounded-lg bg-[#00a884]/15 hover:bg-[#00a884]/25 text-[#00a884] text-[11px] font-semibold flex items-center gap-1 shrink-0 transition-colors"
+                    >
+                      <Pencil className="w-3 h-3" />
+                      <span>تعديل</span>
+                    </button>
+                  </div>
+                  <span className="text-xs text-[#00a884] block font-mono mt-0.5" dir="ltr">
+                    {userProfile.phone}
+                  </span>
+                  <p className="text-xs text-[#8696a0] mt-1 line-clamp-2">
+                    {userProfile.about}
+                  </p>
+                </div>
+              </div>
+
+              {/* Quick Online Visibility Toggle */}
+              <div className="pt-2.5 border-t border-[#2a3942] flex items-center justify-between text-xs">
+                <span className="text-[#8696a0]">حالة الظهور الحالية:</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateUserProfile({
+                      status: userProfile.status === 'online' ? 'offline' : 'online',
+                    })
+                  }
+                  className={`px-2.5 py-1 rounded-lg font-medium flex items-center gap-1.5 transition-colors ${
+                    userProfile.status === 'online'
+                      ? 'bg-[#00a884]/20 text-[#00a884]'
+                      : 'bg-[#2a3942] text-[#aebac1]'
+                  }`}
+                >
+                  <span
+                    className={`w-2 h-2 rounded-full ${
+                      userProfile.status === 'online' ? 'bg-[#00a884]' : 'bg-[#8696a0]'
+                    }`}
+                  />
+                  <span>{userProfile.status === 'online' ? 'متصل الآن' : 'مخفي (غير متصل)'}</span>
+                </button>
+              </div>
+
+              {/* SMS Verification & Session Row */}
+              <div className="pt-2.5 border-t border-[#2a3942] flex items-center justify-between gap-2 text-xs">
+                <div className="min-w-0">
+                  <span className="text-[#8696a0] block">توثيق الهاتف (textbee.dev):</span>
+                  <span className={`font-medium truncate block ${isPhoneVerified ? 'text-[#00a884]' : 'text-amber-400'}`}>
+                    {isPhoneVerified ? `موثّق · ${verifiedPhone}` : 'غير موثّق بعد (وضع المعاينة)'}
+                  </span>
+                </div>
+
+                {isPhoneVerified ? (
+                  <button
+                    type="button"
+                    onClick={() => void logoutAuth()}
+                    className="px-3 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 font-semibold flex items-center gap-1.5 shrink-0 transition-colors"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    <span>خروج</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setIsAuthScreenOpen(true)}
+                    className="px-3 py-1.5 rounded-lg bg-[#00a884] hover:bg-[#008f6f] text-white font-semibold flex items-center gap-1.5 shrink-0 transition-colors"
+                  >
+                    <LogIn className="w-3.5 h-3.5" />
+                    <span>توثيق SMS</span>
+                  </button>
+                )}
               </div>
             </div>
 
@@ -768,9 +890,62 @@ export const Sidebar: React.FC = () => {
                 <span className="text-[#e9edef]">WebRTC Peer Media Stream</span>
               </div>
             </div>
+
+            {/* Reset Local Data Card */}
+            <div className="p-4 rounded-xl bg-[#202c33] border border-rose-500/30 space-y-2.5">
+              <div className="flex items-center gap-2 text-rose-400">
+                <Trash2 className="w-4 h-4 shrink-0" />
+                <span className="text-xs font-bold">إدارة البيانات المحلية</span>
+              </div>
+              <p className="text-[11px] text-[#8696a0] leading-relaxed">
+                مسح جميع المحادثات وجهات الاتصال وسجل المكالمات والحالات المحفوظة محلياً على هذا الجهاز.
+              </p>
+              <button
+                type="button"
+                onClick={() => setIsClearDataModalOpen(true)}
+                className="w-full py-2.5 px-3 bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 text-xs font-semibold rounded-lg transition-colors flex items-center justify-center gap-2"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>مسح كافة البيانات المحلية</span>
+              </button>
+            </div>
           </div>
         )}
       </div>
+
+      {/* Clear All Local Data Confirmation Modal */}
+      {isClearDataModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-[#222e35] rounded-2xl p-5 border border-[#374248] shadow-2xl text-slate-100 space-y-4">
+            <div className="flex items-center gap-2.5 text-rose-400">
+              <AlertTriangle className="w-5 h-5 shrink-0" />
+              <h3 className="text-base font-bold text-[#e9edef]">مسح كافة البيانات المحلية؟</h3>
+            </div>
+            <p className="text-xs text-[#8696a0] leading-relaxed">
+              سيتم حذف جميع المحادثات، جهات الاتصال، سجل المكالمات، والحالات من هذا الجهاز نهائياً وإعادة تهيئة الملف الشخصي.
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setIsClearDataModalOpen(false)}
+                className="px-4 py-2 text-xs text-[#8696a0] hover:text-[#d1d7db] transition-colors"
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  clearAllAppData();
+                  setIsClearDataModalOpen(false);
+                }}
+                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold rounded-lg transition-colors"
+              >
+                تأكيد المسح النهائي
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Add Contact Modal */}
       {isAddContactModalOpen && (
@@ -786,7 +961,7 @@ export const Sidebar: React.FC = () => {
                 <input
                   type="text"
                   required
-                  placeholder="مثال: م. خالد العتيبي"
+                  placeholder="أدخل اسم جهة الاتصال"
                   value={newContactName}
                   onChange={e => setNewContactName(e.target.value)}
                   className="w-full bg-[#111b21] border border-[#374248] rounded-lg px-3 py-2 text-sm text-[#d1d7db] focus:outline-none focus:border-[#00a884]"

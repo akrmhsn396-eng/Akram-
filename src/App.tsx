@@ -8,6 +8,8 @@ import { CallModal } from './components/CallModal';
 import { SafetyNumberModal } from './components/SafetyNumberModal';
 import { StatusViewerModal } from './components/StatusViewerModal';
 import { AddStatusModal } from './components/AddStatusModal';
+import { ProfileEditModal } from './components/ProfileEditModal';
+import { PhoneAuthScreen } from './components/PhoneAuthScreen';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Lock, ShieldCheck } from 'lucide-react';
 
@@ -73,6 +75,8 @@ const ChatAppContent: React.FC = () => {
       <SafetyNumberModal />
       <StatusViewerModal />
       <AddStatusModal />
+      <ProfileEditModal />
+      <PhoneAuthScreen />
     </div>
   );
 };

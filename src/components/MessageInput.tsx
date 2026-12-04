@@ -5,7 +5,6 @@ import {
   Paperclip,
   Mic,
   Send,
-  X,
   Trash2,
   Image as ImageIcon,
   FileText,
@@ -21,6 +20,8 @@ export const MessageInput: React.FC = () => {
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const timerRef = useRef<number | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Popular quick emojis
   const emojis = ['😀', '😂', '🔒', '👍', '❤️', '🔥', '👏', '🚀', '✨', '🤝', '🎉', '☕'];
@@ -65,8 +66,27 @@ export const MessageInput: React.FC = () => {
     setRecordingSeconds(0);
   };
 
-  const handleSendImage = (url: string) => {
-    sendMessage('صورة مشفرة', 'image', url);
+  const handleImageFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !file.type.startsWith('image/')) return;
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        sendMessage(file.name, 'image', reader.result);
+        setIsAttachMenuOpen(false);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleDocumentFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const sizeKB = Math.max(1, Math.round(file.size / 1024));
+    sendMessage(`مستند مرفق: ${file.name} (${sizeKB} KB)`, 'text');
     setIsAttachMenuOpen(false);
   };
 
@@ -80,6 +100,21 @@ export const MessageInput: React.FC = () => {
 
   return (
     <div className="bg-[#202c33] dark:bg-[#202c33] p-3 safe-pb border-t border-[#222d34] relative select-none">
+      {/* Hidden Real File Inputs */}
+      <input
+        ref={imageInputRef}
+        type="file"
+        accept="image/*"
+        onChange={handleImageFileSelect}
+        className="hidden"
+      />
+      <input
+        ref={fileInputRef}
+        type="file"
+        onChange={handleDocumentFileSelect}
+        className="hidden"
+      />
+
       {/* Emoji Picker Popover */}
       {isEmojiPickerOpen && (
         <div className="absolute bottom-16 right-4 p-3 bg-[#233138] rounded-2xl shadow-2xl border border-[#374248] z-30 flex flex-wrap gap-2 max-w-xs animate-in fade-in duration-150">
@@ -100,32 +135,27 @@ export const MessageInput: React.FC = () => {
 
       {/* Attachment Popover */}
       {isAttachMenuOpen && (
-        <div className="absolute bottom-16 right-14 p-2 bg-[#233138] rounded-2xl shadow-2xl border border-[#374248] z-30 flex flex-col gap-1 w-48 text-xs text-[#d1d7db] animate-in fade-in duration-150">
+        <div className="absolute bottom-16 right-14 p-2 bg-[#233138] rounded-2xl shadow-2xl border border-[#374248] z-30 flex flex-col gap-1 w-52 text-xs text-[#d1d7db] animate-in fade-in duration-150">
           <button
-            onClick={() =>
-              handleSendImage(
-                'https://images.unsplash.com/photo-1526374965328-7f61d4dc18c5?w=800&auto=format&fit=crop&q=80'
-              )
-            }
+            type="button"
+            onClick={() => imageInputRef.current?.click()}
             className="flex items-center gap-2.5 px-3 py-2 hover:bg-[#182229] rounded-lg transition-colors text-right"
           >
             <div className="w-8 h-8 rounded-full bg-emerald-600/30 text-emerald-400 flex items-center justify-center">
               <ImageIcon className="w-4 h-4" />
             </div>
-            <span>إرسال صورة مشفرة</span>
+            <span>اختيار صورة من الجهاز</span>
           </button>
 
           <button
-            onClick={() => {
-              sendMessage('مستند تشفير المفاتيح E2EE_Keys_Spec.pdf', 'text');
-              setIsAttachMenuOpen(false);
-            }}
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
             className="flex items-center gap-2.5 px-3 py-2 hover:bg-[#182229] rounded-lg transition-colors text-right"
           >
             <div className="w-8 h-8 rounded-full bg-indigo-600/30 text-indigo-400 flex items-center justify-center">
               <FileText className="w-4 h-4" />
             </div>
-            <span>مستند أو شهادة مفاتيح</span>
+            <span>إرفاق ملف أو مستند</span>
           </button>
         </div>
       )}

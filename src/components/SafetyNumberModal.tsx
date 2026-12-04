@@ -21,6 +21,7 @@ export const SafetyNumberModal: React.FC = () => {
   if (!isSafetyModalOpen || !selectedContactForSafety) return null;
 
   const contact = selectedContactForSafety;
+  const isSelf = contact.id === userProfile.id;
   const safetyNumber = contact.safetyNumber;
   const qrMatrix = cryptoService.generateQrMatrix(safetyNumber);
 
@@ -33,7 +34,7 @@ export const SafetyNumberModal: React.FC = () => {
     setTimeout(() => setCopied(false), 2000);
   };
 
-  const handleSimulateScan = () => {
+  const handleConfirmMatch = () => {
     setIsVerified(true);
   };
 
@@ -45,7 +46,7 @@ export const SafetyNumberModal: React.FC = () => {
           <div className="flex items-center gap-2">
             <ShieldCheck className="w-5 h-5 text-[#00a884]" />
             <h2 className="text-base font-bold text-[#e9edef]">
-              التحقق من رمز أمان التشفير
+              {isSelf ? 'رمز الأمان والهوية المشفرة الخاص بي' : 'التحقق من رمز أمان التشفير'}
             </h2>
           </div>
           <button
@@ -71,7 +72,15 @@ export const SafetyNumberModal: React.FC = () => {
 
         {/* Informational Notice */}
         <p className="text-xs text-[#8696a0] leading-relaxed mb-4 text-center">
-          الرسائل والمكالمات مع <span className="text-[#e9edef] font-medium">{contact.name}</span> مشفرة تماماً طرفاً لطرف (E2EE). للتحقق من أمان المحادثة، امسح الرمز أو طابق الأرقام أدناه.
+          {isSelf ? (
+            <>
+              هذا هو رمز الأمان العام المرتبط بملفك الشخصي (<span className="text-[#e9edef] font-medium">{contact.name}</span>). يمكن لجهات اتصالك مسح الرمز للتحقق من هويتك المشفرة.
+            </>
+          ) : (
+            <>
+              الرسائل والمكالمات مع <span className="text-[#e9edef] font-medium">{contact.name}</span> مشفرة تماماً طرفاً لطرف (E2EE). للتحقق من أمان المحادثة، امسح الرمز أو طابق الأرقام أدناه.
+            </>
+          )}
         </p>
 
         {/* Segmented Control: QR / Digits */}
@@ -151,11 +160,11 @@ export const SafetyNumberModal: React.FC = () => {
           </div>
         ) : (
           <button
-            onClick={handleSimulateScan}
+            onClick={handleConfirmMatch}
             className="w-full py-2.5 px-4 bg-[#00a884] hover:bg-[#008f6f] text-white text-xs font-semibold rounded-xl transition-all shadow-md mb-3 flex items-center justify-center gap-2 active:scale-[0.98]"
           >
             <ScanLine className="w-4 h-4" />
-            <span>محاكاة مطابقة وفحص الرمز الآن</span>
+            <span>تأكيد مطابقة رمز الأمان</span>
           </button>
         )}
 

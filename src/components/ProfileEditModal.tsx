@@ -1,0 +1,344 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { useChat } from '../context/ChatContext';
+import {
+  X,
+  Camera,
+  User,
+  Phone,
+  FileText,
+  Check,
+  RotateCcw,
+  ShieldCheck,
+} from 'lucide-react';
+
+const AVATAR_COLORS = [
+  { id: 'emerald', hex: '#00a884', label: 'أخضر واتساب' },
+  { id: 'sky', hex: '#0284c7', label: 'أزرق' },
+  { id: 'indigo', hex: '#6366f1', label: 'نيلي' },
+  { id: 'amber', hex: '#d97706', label: 'ذهبي' },
+  { id: 'rose', hex: '#e11d48', label: 'وردي' },
+  { id: 'slate', hex: '#334155', label: 'داكن' },
+];
+
+const BIO_PRESETS = [
+  'متوفر | مبرمج ومتحمس لتقنيات التشفير 🔒',
+  'متاح للدردشة والمكالمات المشفرة 💬',
+  'في العمل حالياً 💼',
+  'مشغول، سأرد لاحقاً ⏳',
+  'أستخدم واتساب أكرم الآمن 🛡️',
+];
+
+export const ProfileEditModal: React.FC = () => {
+  const {
+    userProfile,
+    isProfileModalOpen,
+    setIsProfileModalOpen,
+    updateUserProfile,
+    resetUserProfile,
+    createAvatarFromInitials,
+  } = useChat();
+
+  const [name, setName] = useState(userProfile.name);
+  const [phone, setPhone] = useState(userProfile.phone);
+  const [about, setAbout] = useState(userProfile.about);
+  const [status, setStatus] = useState<'online' | 'offline'>(userProfile.status);
+  const [avatar, setAvatar] = useState(userProfile.avatar);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (isProfileModalOpen) {
+      setName(userProfile.name);
+      setPhone(userProfile.phone);
+      setAbout(userProfile.about);
+      setStatus(userProfile.status);
+      setAvatar(userProfile.avatar);
+      setErrorMsg(null);
+    }
+  }, [isProfileModalOpen, userProfile]);
+
+  if (!isProfileModalOpen) return null;
+
+  const handleAvatarUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (!file.type.startsWith('image/')) {
+      setErrorMsg('يرجى اختيار ملف صورة صالح (JPG أو PNG أو WebP).');
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const size = 256;
+          const canvas = document.createElement('canvas');
+          canvas.width = size;
+          canvas.height = size;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) return;
+
+          // Center-crop square
+          const minDim = Math.min(img.width, img.height);
+          const sx = (img.width - minDim) / 2;
+          const sy = (img.height - minDim) / 2;
+          ctx.drawImage(img, sx, sy, minDim, minDim, 0, 0, size, size);
+          const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.85);
+          setAvatar(compressedDataUrl);
+          setErrorMsg(null);
+        } catch {
+          setErrorMsg('تعذر معالجة الصورة المختارة.');
+        }
+      };
+      img.onerror = () => setErrorMsg('تعذر قراءة ملف الصورة.');
+      if (typeof reader.result === 'string') {
+        img.src = reader.result;
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!name.trim()) {
+      setErrorMsg('الاسم الشخصي مطلوب.');
+      return;
+    }
+    if (!phone.trim()) {
+      setErrorMsg('رقم الهاتف مطلوب.');
+      return;
+    }
+
+    updateUserProfile({
+      name: name.trim(),
+      phone: phone.trim(),
+      about: about.trim() || 'أستخدم واتساب أكرم 🔒',
+      status,
+      avatar,
+    });
+    setIsProfileModalOpen(false);
+  };
+
+  const handleReset = () => {
+    resetUserProfile();
+    setIsProfileModalOpen(false);
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 select-none"
+      onClick={() => setIsProfileModalOpen(false)}
+    >
+      <div
+        onClick={e => e.stopPropagation()}
+        className="w-full max-w-md bg-[#222e35] rounded-3xl p-5 sm:p-6 border border-[#374248] shadow-2xl text-[#e9edef] max-h-[92dvh] overflow-y-auto"
+      >
+        {/* Header */}
+        <div className="flex items-center justify-between pb-3 border-b border-[#374248]">
+          <div className="flex items-center gap-2">
+            <User className="w-5 h-5 text-[#00a884]" />
+            <h2 className="text-base font-bold">تعديل الملف الشخصي</h2>
+          </div>
+          <button
+            type="button"
+            onClick={() => setIsProfileModalOpen(false)}
+            className="p-1.5 text-[#8696a0] hover:text-[#e9edef] rounded-full transition-colors"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="mt-4 space-y-4">
+          {/* Avatar Editor */}
+          <div className="flex flex-col items-center gap-3">
+            <div className="relative group">
+              <img
+                src={avatar}
+                alt={name}
+                className="w-24 h-24 rounded-full object-cover ring-4 ring-[#00a884]/40 shadow-lg"
+              />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="absolute bottom-0 left-0 w-8 h-8 rounded-full bg-[#00a884] hover:bg-[#008f6f] text-white flex items-center justify-center shadow-lg transition-transform active:scale-95"
+                title="تغيير الصورة الشخصية"
+              >
+                <Camera className="w-4 h-4" />
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                onChange={handleAvatarUpload}
+                className="hidden"
+              />
+            </div>
+
+            {/* Quick SVG Initials Swatches */}
+            <div className="flex items-center gap-2">
+              {AVATAR_COLORS.map(c => (
+                <button
+                  key={c.id}
+                  type="button"
+                  title={`شعار باللون ${c.label}`}
+                  onClick={() => setAvatar(createAvatarFromInitials(name || 'أكرم', c.hex))}
+                  className="w-6 h-6 rounded-full border-2 border-white/25 hover:scale-110 transition-transform"
+                  style={{ backgroundColor: c.hex }}
+                />
+              ))}
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="text-[11px] text-[#00a884] hover:underline mr-1"
+              >
+                رفع صورة
+              </button>
+            </div>
+          </div>
+
+          {errorMsg && (
+            <div className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/40 text-xs text-rose-300 text-center">
+              {errorMsg}
+            </div>
+          )}
+
+          {/* Full Name */}
+          <div>
+            <label className="text-xs text-[#8696a0] flex items-center gap-1.5 mb-1.5">
+              <User className="w-3.5 h-3.5 text-[#00a884]" />
+              الاسم الظاهر لجهات الاتصال
+            </label>
+            <input
+              type="text"
+              required
+              maxLength={40}
+              value={name}
+              onChange={e => setName(e.target.value)}
+              placeholder="اكتب اسمك الكامل"
+              className="w-full bg-[#111b21] border border-[#374248] rounded-xl px-3.5 py-2.5 text-sm text-[#e9edef] focus:outline-none focus:border-[#00a884]"
+            />
+          </div>
+
+          {/* Phone */}
+          <div>
+            <label className="text-xs text-[#8696a0] flex items-center gap-1.5 mb-1.5">
+              <Phone className="w-3.5 h-3.5 text-[#00a884]" />
+              رقم الهاتف
+            </label>
+            <input
+              type="tel"
+              required
+              dir="ltr"
+              value={phone}
+              onChange={e => setPhone(e.target.value)}
+              placeholder="+966 50 123 4567"
+              className="w-full bg-[#111b21] border border-[#374248] rounded-xl px-3.5 py-2.5 text-sm text-[#e9edef] font-mono text-left focus:outline-none focus:border-[#00a884]"
+            />
+          </div>
+
+          {/* About / Bio */}
+          <div>
+            <label className="text-xs text-[#8696a0] flex items-center gap-1.5 mb-1.5">
+              <FileText className="w-3.5 h-3.5 text-[#00a884]" />
+              الحالة النصية (الأخبار)
+            </label>
+            <textarea
+              rows={2}
+              maxLength={120}
+              value={about}
+              onChange={e => setAbout(e.target.value)}
+              placeholder="اكتب نبذة قصيرة أو حالة..."
+              className="w-full bg-[#111b21] border border-[#374248] rounded-xl px-3.5 py-2 text-xs text-[#e9edef] focus:outline-none focus:border-[#00a884] resize-none"
+            />
+            <div className="flex flex-wrap gap-1.5 mt-2">
+              {BIO_PRESETS.map(preset => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setAbout(preset)}
+                  className="text-[10px] px-2 py-1 rounded-lg bg-[#111b21] hover:bg-[#2a3942] text-[#aebac1] border border-[#2a3942] transition-colors"
+                >
+                  {preset}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Online Visibility Toggle */}
+          <div className="p-3 rounded-xl bg-[#111b21] border border-[#2a3942] flex items-center justify-between">
+            <div>
+              <span className="text-xs font-semibold text-[#e9edef] block">حالة الظهور</span>
+              <span className="text-[11px] text-[#8696a0]">
+                {status === 'online'
+                  ? 'يظهر للآخرين أنك متصل الآن'
+                  : 'إخفاء حالة الاتصال (غير متصل)'}
+              </span>
+            </div>
+            <div className="flex items-center bg-[#202c33] p-1 rounded-lg text-[11px]">
+              <button
+                type="button"
+                onClick={() => setStatus('online')}
+                className={`px-2.5 py-1 rounded-md transition-colors ${
+                  status === 'online'
+                    ? 'bg-[#00a884] text-white font-semibold'
+                    : 'text-[#8696a0]'
+                }`}
+              >
+                متصل
+              </button>
+              <button
+                type="button"
+                onClick={() => setStatus('offline')}
+                className={`px-2.5 py-1 rounded-md transition-colors ${
+                  status === 'offline'
+                    ? 'bg-[#374248] text-white font-semibold'
+                    : 'text-[#8696a0]'
+                }`}
+              >
+                مخفي
+              </button>
+            </div>
+          </div>
+
+          {/* Identity Footer Info */}
+          <div className="flex items-center gap-2 text-[11px] text-[#8696a0] px-1">
+            <ShieldCheck className="w-4 h-4 text-[#00a884] shrink-0" />
+            <span>يتم حفظ تغييرات ملفك محلياً ومزامنتها مع حالاتك ورمز أمان التشفير.</span>
+          </div>
+
+          {/* Action Buttons */}
+          <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#374248]">
+            <button
+              type="button"
+              onClick={handleReset}
+              className="px-3 py-2 rounded-xl text-xs text-[#8696a0] hover:text-rose-400 flex items-center gap-1.5 transition-colors"
+              title="استعادة البيانات الافتراضية"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>استعادة الافتراضي</span>
+            </button>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setIsProfileModalOpen(false)}
+                className="px-4 py-2 rounded-xl text-xs text-[#8696a0] hover:text-[#e9edef] transition-colors"
+              >
+                إلغاء
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2.5 rounded-xl bg-[#00a884] hover:bg-[#008f6f] text-white text-xs font-semibold flex items-center gap-1.5 shadow-md transition-colors"
+              >
+                <Check className="w-4 h-4" />
+                <span>حفظ التغييرات</span>
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+};
