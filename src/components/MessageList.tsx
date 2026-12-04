@@ -12,6 +12,7 @@ import {
   ChevronDown,
   X,
   Trash2,
+  Ban,
 } from 'lucide-react';
 import { ChatMessage } from '../types/chat';
 
@@ -21,6 +22,8 @@ export const MessageList: React.FC = () => {
   const [playingAudioId, setPlayingAudioId] = useState<string | null>(null);
   const [audioProgress, setAudioProgress] = useState<Record<string, number>>({});
   const [inspectMessage, setInspectMessage] = useState<ChatMessage | null>(null);
+  const [messageToDelete, setMessageToDelete] = useState<ChatMessage | null>(null);
+  const [selectedMsgId, setSelectedMsgId] = useState<string | null>(null);
 
   const contactMessages = activeContact ? messages[activeContact.id] || [] : [];
 
@@ -99,6 +102,8 @@ export const MessageList: React.FC = () => {
           );
         }
 
+        const isSelected = selectedMsgId === msg.id;
+
         return (
           <div
             key={msg.id}
@@ -106,14 +111,15 @@ export const MessageList: React.FC = () => {
           >
             {/* Bubble Container */}
             <div
-              className={`max-w-[85%] sm:max-w-[70%] md:max-w-[60%] rounded-2xl p-3 shadow-md relative transition-all ${
+              onClick={() => setSelectedMsgId(prev => (prev === msg.id ? null : msg.id))}
+              className={`max-w-[85%] sm:max-w-[70%] md:max-w-[60%] rounded-2xl p-3 shadow-md relative transition-all cursor-pointer ${
                 isMe
                   ? 'bg-[#005c4b] text-[#e9edef] rounded-br-xs'
                   : 'bg-[#202c33] text-[#e9edef] rounded-bl-xs'
-              }`}
+              } ${isSelected ? 'ring-1 ring-[#00a884]/70' : ''}`}
             >
               {/* Image attachment if present */}
-              {msg.type === 'image' && msg.mediaUrl && (
+              {!msg.isDeleted && msg.type === 'image' && msg.mediaUrl && (
                 <div className="mb-2 rounded-lg overflow-hidden">
                   <img
                     src={msg.mediaUrl}
@@ -124,11 +130,14 @@ export const MessageList: React.FC = () => {
               )}
 
               {/* Audio Voice Note message */}
-              {msg.type === 'audio' && (
+              {!msg.isDeleted && msg.type === 'audio' && (
                 <div className="flex items-center gap-3 py-1 min-w-[220px]">
                   {/* Play/Pause Button */}
                   <button
-                    onClick={() => togglePlayAudio(msg.id, msg.audioDuration || 6)}
+                    onClick={e => {
+                      e.stopPropagation();
+                      togglePlayAudio(msg.id, msg.audioDuration || 6);
+                    }}
                     className="w-10 h-10 rounded-full bg-white/20 hover:bg-white/30 flex items-center justify-center text-white shrink-0 transition-transform active:scale-95"
                   >
                     {playingAudioId === msg.id ? (
@@ -176,40 +185,55 @@ export const MessageList: React.FC = () => {
                 </div>
               )}
 
-              {/* Text content */}
-              {msg.type !== 'audio' && (
-                <p className="text-sm leading-relaxed whitespace-pre-wrap break-words">
-                  {msg.content}
+              {/* Text or Deleted Message Content */}
+              {msg.isDeleted ? (
+                <p className="text-xs italic text-[#8696a0] flex items-center gap-1.5 py-0.5">
+                  <Ban className="w-3.5 h-3.5 shrink-0" />
+                  <span>{msg.content}</span>
                 </p>
+              ) : (
+                msg.type !== 'audio' && (
+                  <p className="text-sm leading-relaxed whitespace-pre-wrap break-words">
+                    {msg.content}
+                  </p>
+                )
               )}
 
               {/* Footer: Time + Read Status + Cryptography Inspector + Delete Trigger */}
               <div className="flex items-center justify-end gap-1.5 mt-1 text-[11px] text-[#8696a0]">
                 {/* Delete message button */}
                 <button
-                  onClick={() => {
-                    if (activeContact && confirm('هل تريد حذف هذه الرسالة؟')) {
-                      deleteMessage(activeContact.id, msg.id);
-                    }
+                  onClick={e => {
+                    e.stopPropagation();
+                    setMessageToDelete(msg);
                   }}
                   title="حذف هذه الرسالة"
-                  className="opacity-0 group-hover:opacity-100 hover:text-rose-400 p-0.5 transition-opacity"
+                  className={`${
+                    isSelected ? 'opacity-100 text-rose-400' : 'opacity-40 sm:opacity-0 group-hover:opacity-100'
+                  } hover:text-rose-400 p-0.5 transition-opacity`}
                 >
                   <Trash2 className="w-3 h-3" />
                 </button>
 
                 {/* Inspect Cryptography button */}
-                <button
-                  onClick={() => setInspectMessage(msg)}
-                  title="فحص شفرة AES-GCM لهذه الرسالة"
-                  className="opacity-0 group-hover:opacity-100 hover:text-[#00a884] p-0.5 transition-opacity"
-                >
-                  <Code2 className="w-3 h-3" />
-                </button>
+                {!msg.isDeleted && (
+                  <button
+                    onClick={e => {
+                      e.stopPropagation();
+                      setInspectMessage(msg);
+                    }}
+                    title="فحص شفرة AES-GCM لهذه الرسالة"
+                    className={`${
+                      isSelected ? 'opacity-100 text-[#00a884]' : 'opacity-40 sm:opacity-0 group-hover:opacity-100'
+                    } hover:text-[#00a884] p-0.5 transition-opacity`}
+                  >
+                    <Code2 className="w-3 h-3" />
+                  </button>
+                )}
 
                 <span className="tabular-nums">{formatTime(msg.timestamp)}</span>
 
-                {isMe && (
+                {isMe && !msg.isDeleted && (
                   <span className="inline-flex items-center" title={msg.status === 'read' ? 'تمت القراءة (قرأها الطرف الآخر)' : msg.status === 'delivered' ? 'تم التوصيل' : 'تم الإرسال'}>
                     {msg.status === 'read' ? (
                       <CheckCheck className="w-4 h-4 text-[#53bdeb] drop-shadow-[0_0_2px_rgba(83,189,235,0.6)]" />
@@ -278,6 +302,57 @@ export const MessageList: React.FC = () => {
               <p className="text-[11px] text-[#8696a0] pt-1">
                 🔒 تم تشفير هذه الحزمة بواسطة مفتاح التشفير المتماثل المخزن حصرياً في ذاكرة المتصفح للطرفين.
               </p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* In-App Delete Message Modal */}
+      {messageToDelete && activeContact && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setMessageToDelete(null)}
+        >
+          <div
+            onClick={e => e.stopPropagation()}
+            className="w-full max-w-xs bg-[#222e35] rounded-2xl p-5 border border-[#374248] shadow-2xl text-[#e9edef]"
+          >
+            <div className="flex items-center gap-2 text-rose-400 mb-2">
+              <Trash2 className="w-5 h-5 shrink-0" />
+              <h3 className="text-sm font-bold">حذف الرسالة؟</h3>
+            </div>
+            <p className="text-xs text-[#8696a0] leading-relaxed mb-4">
+              اختر طريقة حذف هذه الرسالة من المحادثة:
+            </p>
+            <div className="flex flex-col gap-2">
+              {messageToDelete.senderId === userProfile.id && !messageToDelete.isDeleted && (
+                <button
+                  onClick={() => {
+                    deleteMessage(activeContact.id, messageToDelete.id, 'everyone');
+                    setMessageToDelete(null);
+                    setSelectedMsgId(null);
+                  }}
+                  className="w-full py-2.5 px-3 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 text-xs font-semibold transition-colors text-center border border-rose-500/30"
+                >
+                  حذف لدى الجميع
+                </button>
+              )}
+              <button
+                onClick={() => {
+                  deleteMessage(activeContact.id, messageToDelete.id, 'me');
+                  setMessageToDelete(null);
+                  setSelectedMsgId(null);
+                }}
+                className="w-full py-2.5 px-3 rounded-xl bg-[#2a3942] hover:bg-[#32444f] text-[#e9edef] text-xs font-semibold transition-colors text-center"
+              >
+                حذف لدي
+              </button>
+              <button
+                onClick={() => setMessageToDelete(null)}
+                className="w-full py-2 px-3 rounded-xl text-[#8696a0] hover:text-[#d1d7db] text-xs font-medium transition-colors text-center"
+              >
+                إلغاء
+              </button>
             </div>
           </div>
         </div>

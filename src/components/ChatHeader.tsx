@@ -22,6 +22,7 @@ interface ChatHeaderProps {
 export const ChatHeader: React.FC<ChatHeaderProps> = ({ onBackToSidebar }) => {
   const { activeContact, startCall, openSafetyModal, deleteChat } = useChat();
   const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const [isDeleteChatModalOpen, setIsDeleteChatModalOpen] = useState(false);
   const { isFullscreen, toggleFullscreen } = useFullscreen();
 
   if (!activeContact) return null;
@@ -165,10 +166,8 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({ onBackToSidebar }) => {
               </button>
               <button
                 onClick={() => {
-                  if (confirm(`هل أنت متأكد من حذف محادثة ${activeContact.name} بالكامل؟`)) {
-                    deleteChat(activeContact.id);
-                  }
                   setIsMenuOpen(false);
+                  setIsDeleteChatModalOpen(true);
                 }}
                 className="w-full text-right px-4 py-2 hover:bg-[#182229] text-rose-400 flex items-center gap-2 border-t border-[#374248] mt-1 pt-2"
               >
@@ -179,6 +178,46 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({ onBackToSidebar }) => {
           )}
         </div>
       </div>
+
+      {/* In-App Delete Chat Confirmation Modal */}
+      {isDeleteChatModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setIsDeleteChatModalOpen(false)}
+        >
+          <div
+            onClick={e => e.stopPropagation()}
+            className="w-full max-w-xs bg-[#222e35] rounded-2xl p-5 border border-[#374248] shadow-2xl text-[#e9edef]"
+          >
+            <div className="flex items-center gap-2 text-rose-400 mb-2">
+              <Trash2 className="w-5 h-5 shrink-0" />
+              <h3 className="text-sm font-bold">حذف المحادثة بالكامل؟</h3>
+            </div>
+            <p className="text-xs text-[#8696a0] leading-relaxed mb-4">
+              سيتم حذف جميع الرسائل المشفرة في محادثتك مع{' '}
+              <span className="text-[#e9edef] font-semibold">{activeContact.name}</span>{' '}
+              من هذا الجهاز نهائياً.
+            </p>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                onClick={() => setIsDeleteChatModalOpen(false)}
+                className="px-4 py-2 rounded-xl text-xs text-[#8696a0] hover:text-[#d1d7db] transition-colors"
+              >
+                إلغاء
+              </button>
+              <button
+                onClick={() => {
+                  deleteChat(activeContact.id);
+                  setIsDeleteChatModalOpen(false);
+                }}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold transition-colors"
+              >
+                حذف المحادثة
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </header>
   );
 };

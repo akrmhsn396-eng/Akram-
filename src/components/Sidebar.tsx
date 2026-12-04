@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useChat } from '../context/ChatContext';
 import {
   MessageSquare,
@@ -29,6 +29,17 @@ import { ChatContact, CallRecord } from '../types/chat';
 import { useFullscreen } from '../hooks/useFullscreen';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 
+interface ApkInfo {
+  available: boolean;
+  downloadUrl: string;
+  fileName: string;
+  sizeMB: string;
+  packageId?: string;
+  versionName?: string;
+  sha256?: string;
+  signed?: boolean;
+}
+
 export const Sidebar: React.FC = () => {
   const {
     userProfile,
@@ -57,9 +68,27 @@ export const Sidebar: React.FC = () => {
   const [newContactName, setNewContactName] = useState('');
   const [newContactPhone, setNewContactPhone] = useState('');
   const [showIOSModal, setShowIOSModal] = useState(false);
+  const [apkInfo, setApkInfo] = useState<ApkInfo | null>(null);
 
   const { isFullscreen, toggleFullscreen } = useFullscreen();
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/apk/info')
+      .then(res => (res.ok ? res.json() : null))
+      .then(data => {
+        if (active && data && data.available) {
+          setApkInfo(data);
+        }
+      })
+      .catch(() => {
+        // Ignore when running standalone inside Capacitor APK or offline
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Filtered contacts
   const filteredContacts = contacts.filter(contact => {
@@ -671,6 +700,51 @@ export const Sidebar: React.FC = () => {
                   <span>التطبيق مثبت ويعمل كبرنامج مستقل بملء الشاشة.</span>
                 </div>
               )}
+            </div>
+
+            {/* Android APK Package Download Card */}
+            <div className="p-4 rounded-xl bg-[#202c33] border border-[#00a884]/35 space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2 text-[#e9edef]">
+                  <Download className="w-4 h-4 text-[#00a884]" />
+                  <span className="text-xs font-bold">حزمة تثبيت أندرويد (APK)</span>
+                </div>
+                <span className="text-[10px] text-[#00a884] bg-[#00a884]/15 px-2 py-0.5 rounded-full font-mono">
+                  {apkInfo ? `${apkInfo.sizeMB} MB` : 'v1.0.0'}
+                </span>
+              </div>
+
+              <p className="text-[11px] text-[#8696a0] leading-relaxed">
+                حمّل ملف التثبيت الرسمي الموقّع لتشغيل واتساب أكرم كتطبيق أندرويد مستقل مع صلاحيات الكاميرا والميكروفون.
+              </p>
+
+              {apkInfo && (
+                <div className="p-2.5 rounded-lg bg-[#111b21] border border-[#222d34] text-[11px] space-y-1">
+                  <div className="flex justify-between text-[#8696a0]">
+                    <span>معرّف الحزمة:</span>
+                    <span className="text-[#e9edef] font-mono">{apkInfo.packageId || 'com.akram.whatsapp'}</span>
+                  </div>
+                  {apkInfo.sha256 && (
+                    <div className="flex justify-between text-[#8696a0]">
+                      <span>التحقق SHA-256:</span>
+                      <span className="text-[#00a884] font-mono">{apkInfo.sha256.slice(0, 14)}...</span>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <a
+                href={apkInfo?.downloadUrl || '/api/download/apk'}
+                download={apkInfo?.fileName || 'akram-whatsapp.apk'}
+                className="w-full py-2.5 px-3 bg-[#00a884] hover:bg-[#008f6f] text-white text-xs font-semibold rounded-lg transition-colors flex items-center justify-center gap-2 shadow-md active:scale-[0.98]"
+              >
+                <Download className="w-4 h-4" />
+                <span>تنزيل ملف التثبيت APK {apkInfo ? `(${apkInfo.sizeMB} MB)` : ''}</span>
+              </a>
+
+              <p className="text-[10px] text-[#8696a0] leading-relaxed">
+                ملاحظة: بعد اكتمال التنزيل على هاتفك، افتح الملف واسمح بالتثبيت من هذا المصدر عند ظهور الطلب.
+              </p>
             </div>
 
             {/* Application Info */}

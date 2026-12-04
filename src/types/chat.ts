@@ -27,6 +27,7 @@ export interface ChatMessage {
   mediaUrl?: string;
   audioDuration?: number;
   isEncrypted: boolean;
+  isDeleted?: boolean;
 }
 
 export interface ChatContact {

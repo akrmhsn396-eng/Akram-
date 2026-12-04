@@ -92,7 +92,7 @@ interface ChatContextType {
   isAddStatusModalOpen: boolean;
   setIsAddStatusModalOpen: (open: boolean) => void;
   deleteChat: (contactId: string) => void;
-  deleteMessage: (contactId: string, messageId: string) => void;
+  deleteMessage: (contactId: string, messageId: string, mode?: 'me' | 'everyone') => void;
 }
 
 const ChatContext = createContext<ChatContextType | undefined>(undefined);
@@ -590,15 +590,35 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setActiveContact(null);
   }, []);
 
-  const deleteMessage = useCallback((contactId: string, messageId: string) => {
-    setMessages(prev => {
-      const list = prev[contactId] || [];
-      return {
-        ...prev,
-        [contactId]: list.filter(m => m.id !== messageId),
-      };
-    });
-  }, []);
+  const deleteMessage = useCallback(
+    (contactId: string, messageId: string, mode: 'me' | 'everyone' = 'me') => {
+      setMessages(prev => {
+        const list = prev[contactId] || [];
+        if (mode === 'everyone') {
+          return {
+            ...prev,
+            [contactId]: list.map(m =>
+              m.id === messageId
+                ? {
+                    ...m,
+                    content: 'تم حذف هذه الرسالة',
+                    type: 'text',
+                    mediaUrl: undefined,
+                    audioDuration: undefined,
+                    isDeleted: true,
+                  }
+                : m
+            ),
+          };
+        }
+        return {
+          ...prev,
+          [contactId]: list.filter(m => m.id !== messageId),
+        };
+      });
+    },
+    []
+  );
 
   const deleteStatusStory = useCallback((storyId: string) => {
     setStories(prev => prev.filter(s => s.id !== storyId));

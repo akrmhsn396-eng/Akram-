@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">واتساب أكرم</string>
+    <string name="title_activity_main">واتساب أكرم</string>
+    <string name="package_name">com.akram.whatsapp</string>
+    <string name="custom_url_scheme">com.akram.whatsapp</string>
+</resources>

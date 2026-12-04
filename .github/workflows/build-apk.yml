@@ -1,0 +1,123 @@
+name: Build Signed Android APK
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+jobs:
+  build-android-apk:
+    name: Build & Sign Akram WhatsApp APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android Build-Tools & Platform 35
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Build web bundle
+        run: npm run build
+
+      - name: Add or sync Capacitor Android platform
+        run: |
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+
+      - name: Build Android Release APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease -x lintVitalRelease -x lintVitalAnalyzeRelease --no-daemon
+
+      - name: Sign & Package APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          mkdir -p downloads
+          BUILD_TOOLS_DIR="${ANDROID_HOME}/build-tools/35.0.0"
+          UNSIGNED_APK="android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          "${BUILD_TOOLS_DIR}/zipalign" -f -p 4 "${UNSIGNED_APK}" /tmp/akram-aligned.apk
+
+          if [ -n "${ANDROID_KEYSTORE_BASE64}" ] && [ -n "${ANDROID_KEYSTORE_PASSWORD}" ]; then
+            echo "${ANDROID_KEYSTORE_BASE64}" | base64 --decode > /tmp/release.keystore
+            KEY_ALIAS="${ANDROID_KEY_ALIAS:-akram-whatsapp}"
+            KEY_PASS="${ANDROID_KEYSTORE_PASSWORD}"
+          else
+            KEY_ALIAS="akram-whatsapp"
+            KEY_PASS="$(openssl rand -hex 16)"
+            keytool -genkeypair -v -keystore /tmp/release.keystore -alias "${KEY_ALIAS}" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "${KEY_PASS}" -keypass "${KEY_PASS}" \
+              -dname "CN=Akram WhatsApp, OU=Mobile, O=Akram, L=Riyadh, C=SA"
+          fi
+
+          "${BUILD_TOOLS_DIR}/apksigner" sign \
+            --ks /tmp/release.keystore \
+            --ks-key-alias "${KEY_ALIAS}" \
+            --ks-pass "pass:${KEY_PASS}" \
+            --key-pass "pass:${KEY_PASS}" \
+            --out downloads/akram-whatsapp.apk \
+            /tmp/akram-aligned.apk
+
+          "${BUILD_TOOLS_DIR}/apksigner" verify --verbose downloads/akram-whatsapp.apk
+          rm -f /tmp/release.keystore /tmp/akram-aligned.apk
+
+          node -e '
+            const fs = require("fs"), crypto = require("crypto");
+            const apkPath = "downloads/akram-whatsapp.apk";
+            const buf = fs.readFileSync(apkPath);
+            const stat = fs.statSync(apkPath);
+            const info = {
+              appName: "واتساب أكرم",
+              packageId: "com.akram.whatsapp",
+              versionName: "1.0.0",
+              versionCode: 1,
+              fileName: "akram-whatsapp.apk",
+              sizeBytes: stat.size,
+              sizeMB: (stat.size / (1024 * 1024)).toFixed(2),
+              sha256: crypto.createHash("sha256").update(buf).digest("hex"),
+              signed: true,
+              signatureSchemes: ["v1", "v2", "v3"],
+              minSdk: 23,
+              targetSdk: 35,
+              builtAt: new Date().toISOString()
+            };
+            fs.writeFileSync("downloads/apk-info.json", JSON.stringify(info, null, 2));
+          '
+
+      - name: Upload signed APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: akram-whatsapp-apk
+          path: |
+            downloads/akram-whatsapp.apk
+            downloads/apk-info.json
+          retention-days: 30

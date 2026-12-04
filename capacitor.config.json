@@ -1,0 +1,12 @@
+{
+  "appId": "com.akram.whatsapp",
+  "appName": "واتساب أكرم",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": true,
+    "backgroundColor": "#111b21"
+  }
+}
