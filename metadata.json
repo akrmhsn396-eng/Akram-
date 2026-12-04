@@ -1,0 +1,9 @@
+{
+  "name": "واتساب أكرم - Akram WhatsApp",
+  "description": "تطبيق محادثة فورية مشفرة من طرف إلى طرف بأسلوب واتساب، يدعم المكالمات الصوتية والمرئية، الرسائل الصوتية، وتبادل الوسائط بأعلى درجات الأمان والخصوصية.",
+  "requestFramePermissions": [
+    "camera",
+    "microphone"
+  ],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
