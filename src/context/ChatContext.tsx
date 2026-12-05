@@ -14,7 +14,6 @@ import {
   signOut,
   GoogleAuthProvider,
 } from 'firebase/auth';
-import { fetchGoogleContacts } from '../services/googleContactsService';
 import {
   collection,
   query,
@@ -180,7 +179,6 @@ interface ChatContextType {
     displayName?: string
   ) => Promise<{ success: boolean; error?: string }>;
   logoutAuth: () => Promise<void>;
-  importGoogleContacts: () => Promise<{ count: number; error?: string }>;
 }
 
 const ChatContext = createContext<ChatContextType | undefined>(undefined);
@@ -1237,28 +1235,6 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [isCloudRegistered, verifiedPhone, userProfile.name, syncServerChats]
   );
 
-  const importGoogleContacts = useCallback(async (): Promise<{ count: number; error?: string }> => {
-    const token = window.sessionStorage.getItem('google_contacts_access_token');
-    if (!token) {
-      return { count: 0, error: 'يجب تسجيل الدخول بحساب Google أولاً لاستيراد جهات الاتصال.' };
-    }
-
-    try {
-      const gContacts = await fetchGoogleContacts(token);
-      let count = 0;
-      for (const gc of gContacts) {
-        if (!gc.phone) continue;
-        const res = await addContact(gc.phone, gc.name);
-        if (res.success) {
-          count += 1;
-        }
-      }
-      return { count };
-    } catch (err) {
-      return { count: 0, error: err instanceof Error ? err.message : 'تعذر جلب جهات الاتصال من Google.' };
-    }
-  }, [addContact]);
-
   /**
    * Send encrypted message strictly to a verified registered user chat
    */
@@ -1668,7 +1644,6 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
       signInWithGoogle,
       completePhoneAuth,
       logoutAuth,
-      importGoogleContacts,
     }),
     [
       userProfile,
@@ -1714,7 +1689,6 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
       signInWithGoogle,
       completePhoneAuth,
       logoutAuth,
-      importGoogleContacts,
     ]
   );
 
