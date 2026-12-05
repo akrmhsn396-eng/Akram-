@@ -32,6 +32,7 @@ export interface ChatMessage {
   audioDuration?: number;
   isEncrypted: boolean;
   isDeleted?: boolean;
+  isStarred?: boolean;
 }
 
 export interface ChatContact {
@@ -40,6 +41,8 @@ export interface ChatContact {
   phoneHash?: string;
   chatId?: string;
   isRegistered?: boolean;
+  isGroup?: boolean;
+  memberIds?: string[];
   name: string;
   phone: string;
   avatar: string;
@@ -99,3 +102,76 @@ export interface CallSession {
   isVideoOff: boolean;
   isSpeakerOn: boolean;
 }
+
+export interface CommunityItem {
+  id: string;
+  name: string;
+  description: string;
+  groupIds: string[];
+  createdAt: number;
+}
+
+export interface BroadcastListItem {
+  id: string;
+  name: string;
+  recipientIds: string[];
+  createdAt: number;
+  lastSentAt?: number;
+}
+
+export interface LinkedDeviceItem {
+  id: string;
+  name: string;
+  platform: string;
+  linkedAt: number;
+  lastActiveAt: number;
+  isCurrent?: boolean;
+}
+
+export interface StatusPrivacyConfig {
+  mode: 'contacts' | 'except' | 'only';
+  excludedIds: string[];
+  includedIds: string[];
+}
+
+export interface AppEventItem {
+  id: string;
+  title: string;
+  dateTime: string;
+  location: string;
+  description: string;
+  chatId?: string;
+  rsvp: 'going' | 'maybe' | 'declined';
+  createdAt: number;
+}
+
+export type FeatureSheetType =
+  | 'new-group'
+  | 'new-community'
+  | 'broadcast-lists'
+  | 'linked-devices'
+  | 'starred-messages'
+  | 'status-privacy'
+  | 'events';
+
+export interface AppPreferences {
+  securityNotifications: boolean;
+  disappearingTimer: 'off' | '24h' | '7d' | '90d';
+  readReceipts: boolean;
+  enterIsSend: boolean;
+  messageSounds: boolean;
+  groupSounds: boolean;
+  callRingtone: boolean;
+  autoDownloadWifi: boolean;
+  autoDownloadMobile: boolean;
+  familyRestrictUnknown: boolean;
+  familySafeMedia: boolean;
+  highContrast: boolean;
+  reduceMotion: boolean;
+  largeChatText: boolean;
+  chatWallpaper: 'default' | 'emerald' | 'midnight' | 'obsidian';
+  appLanguage: 'ar' | 'en';
+  blockedContactIds: string[];
+  recoveryEmail?: string;
+}
+

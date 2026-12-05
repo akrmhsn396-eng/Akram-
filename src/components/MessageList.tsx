@@ -13,11 +13,21 @@ import {
   X,
   Trash2,
   Ban,
+  Star,
 } from 'lucide-react';
 import { ChatMessage } from '../types/chat';
 
 export const MessageList: React.FC = () => {
-  const { activeContact, messages, userProfile, openSafetyModal, deleteMessage } = useChat();
+  const {
+    activeContact,
+    messages,
+    userProfile,
+    openSafetyModal,
+    deleteMessage,
+    starredMessageIds,
+    toggleStarMessage,
+    appPreferences,
+  } = useChat();
   const bottomRef = useRef<HTMLDivElement>(null);
   const [playingAudioId, setPlayingAudioId] = useState<string | null>(null);
   const [audioProgress, setAudioProgress] = useState<Record<string, number>>({});
@@ -29,8 +39,10 @@ export const MessageList: React.FC = () => {
 
   // Scroll to bottom on new message
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [contactMessages.length, activeContact?.id]);
+    bottomRef.current?.scrollIntoView({
+      behavior: appPreferences.reduceMotion ? 'auto' : 'smooth',
+    });
+  }, [contactMessages.length, activeContact?.id, appPreferences.reduceMotion]);
 
   // Audio note playback simulation
   const togglePlayAudio = (msgId: string, duration: number = 10) => {
@@ -70,8 +82,17 @@ export const MessageList: React.FC = () => {
     }
   };
 
+  const wallpaperBgClass =
+    appPreferences.chatWallpaper === 'emerald'
+      ? 'bg-[#071b18]'
+      : appPreferences.chatWallpaper === 'midnight'
+      ? 'bg-[#0b1322]'
+      : appPreferences.chatWallpaper === 'obsidian'
+      ? 'bg-[#14171c]'
+      : 'whatsapp-chat-bg-dark';
+
   return (
-    <div className="flex-1 overflow-y-auto p-4 space-y-3 relative whatsapp-chat-bg-dark">
+    <div className={`flex-1 overflow-y-auto p-4 space-y-3 relative ${wallpaperBgClass}`}>
       {/* End-to-End Encryption Security Banner */}
       <div className="max-w-md mx-auto my-3 p-3 bg-[#182229]/90 border border-[#00a884]/30 rounded-xl shadow-lg backdrop-blur-sm text-center">
         <div
@@ -116,7 +137,9 @@ export const MessageList: React.FC = () => {
                 isMe
                   ? 'bg-[#005c4b] text-[#e9edef] rounded-br-xs'
                   : 'bg-[#202c33] text-[#e9edef] rounded-bl-xs'
-              } ${isSelected ? 'ring-1 ring-[#00a884]/70' : ''}`}
+              } ${appPreferences.highContrast ? 'border border-white/25' : ''} ${
+                isSelected ? 'ring-1 ring-[#00a884]/70' : ''
+              }`}
             >
               {/* Image attachment if present */}
               {!msg.isDeleted && msg.type === 'image' && msg.mediaUrl && (
@@ -193,7 +216,11 @@ export const MessageList: React.FC = () => {
                 </p>
               ) : (
                 msg.type !== 'audio' && (
-                  <p className="text-sm leading-relaxed whitespace-pre-wrap break-words">
+                  <p
+                    className={`${
+                      appPreferences.largeChatText ? 'text-[16px]' : 'text-sm'
+                    } leading-relaxed whitespace-pre-wrap break-words`}
+                  >
                     {msg.content}
                   </p>
                 )
@@ -215,6 +242,30 @@ export const MessageList: React.FC = () => {
                   <Trash2 className="w-3 h-3" />
                 </button>
 
+                {/* Star message button */}
+                {!msg.isDeleted && (
+                  <button
+                    onClick={e => {
+                      e.stopPropagation();
+                      toggleStarMessage(msg.id);
+                    }}
+                    title={starredMessageIds.includes(msg.id) ? 'إزالة النجمة' : 'تمييز بنجمة'}
+                    className={`${
+                      starredMessageIds.includes(msg.id)
+                        ? 'opacity-100 text-amber-400'
+                        : isSelected
+                        ? 'opacity-100 text-[#aebac1]'
+                        : 'opacity-40 sm:opacity-0 group-hover:opacity-100'
+                    } hover:text-amber-400 p-0.5 transition-opacity`}
+                  >
+                    <Star
+                      className={`w-3 h-3 ${
+                        starredMessageIds.includes(msg.id) ? 'fill-amber-400 text-amber-400' : ''
+                      }`}
+                    />
+                  </button>
+                )}
+
                 {/* Inspect Cryptography button */}
                 {!msg.isDeleted && (
                   <button
@@ -229,6 +280,10 @@ export const MessageList: React.FC = () => {
                   >
                     <Code2 className="w-3 h-3" />
                   </button>
+                )}
+
+                {starredMessageIds.includes(msg.id) && !msg.isDeleted && (
+                  <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400 shrink-0" />
                 )}
 
                 <span className="tabular-nums">{formatTime(msg.timestamp)}</span>

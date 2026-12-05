@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { useChat } from '../context/ChatContext';
 import {
   MessageSquare,
@@ -7,7 +7,6 @@ import {
   Settings,
   Search,
   Plus,
-  ShieldCheck,
   Moon,
   Sun,
   Video,
@@ -19,28 +18,17 @@ import {
   Lock,
   Maximize,
   Minimize,
-  Smartphone,
   Eye,
-  Pencil,
-  Camera,
   LogIn,
-  LogOut,
-  Trash2,
   AlertTriangle,
   ChevronDown,
   UserCheck,
   ShieldAlert,
-  HardDrive,
+  MoreVertical,
 } from 'lucide-react';
-import { ChatContact, CallRecord } from '../types/chat';
 import { useFullscreen } from '../hooks/useFullscreen';
 import { COUNTRIES } from './PhoneAuthScreen';
-import { StorageStatsModal } from './StorageStatsModal';
-import { StorageUsageStats } from './StorageUsageStats';
-import {
-  collectAppStorageSnapshot,
-  formatBytes,
-} from '../services/storageAnalyticsService';
+import { SettingsPanel } from './SettingsPanel';
 
 export const Sidebar: React.FC = () => {
   const {
@@ -56,20 +44,17 @@ export const Sidebar: React.FC = () => {
     theme,
     toggleTheme,
     startCall,
-    openSafetyModal,
     addContact,
     setActiveStoryIndex,
     searchQuery,
     setSearchQuery,
     setIsAddStatusModalOpen,
-    updateUserProfile,
     clearAllAppData,
     setIsProfileModalOpen,
     isCloudRegistered,
-    isPhoneVerified,
-    verifiedPhone,
     setIsAuthScreenOpen,
-    logoutAuth,
+    setActiveFeatureSheet,
+    markAllChatsRead,
   } = useChat();
 
   const [filterType, setFilterType] = useState<'all' | 'unread' | 'groups'>('all');
@@ -80,30 +65,10 @@ export const Sidebar: React.FC = () => {
   const [newContactPhone, setNewContactPhone] = useState('');
   const [contactCheckError, setContactCheckError] = useState<string | null>(null);
   const [isCheckingContact, setIsCheckingContact] = useState(false);
-  const [isStorageModalOpen, setIsStorageModalOpen] = useState(false);
-  const [storageQuickSummary, setStorageQuickSummary] = useState<{
-    totalLabel: string;
-    localLabel: string;
-    swLabel: string;
-  } | null>(null);
+  const [isOverflowMenuOpen, setIsOverflowMenuOpen] = useState(false);
+  const [actionToast, setActionToast] = useState<string | null>(null);
 
   const { isFullscreen, toggleFullscreen } = useFullscreen();
-
-  useEffect(() => {
-    if (activeTab !== 'settings' && !isStorageModalOpen) return;
-    let active = true;
-    void collectAppStorageSnapshot().then(snap => {
-      if (!active) return;
-      setStorageQuickSummary({
-        totalLabel: formatBytes(snap.totalAppFootprintBytes),
-        localLabel: formatBytes(snap.localStorageStats.totalBytes),
-        swLabel: formatBytes(snap.serviceWorkerStats.totalCachedBytes),
-      });
-    });
-    return () => {
-      active = false;
-    };
-  }, [activeTab, isStorageModalOpen]);
 
   // Filtered contacts
   const filteredContacts = contacts.filter(contact => {
@@ -177,8 +142,10 @@ export const Sidebar: React.FC = () => {
 
   return (
     <aside className="w-full md:w-[380px] lg:w-[420px] h-full flex flex-col bg-[#111b21] dark:bg-[#111b21] light:bg-white border-l border-[#222d34] dark:border-[#222d34] shrink-0 select-none">
-      {/* Top Header Bar with Safe Area padding */}
-      <header className="h-16 px-4 flex items-center justify-between bg-[#202c33] dark:bg-[#202c33] text-[#aebac1] border-b border-[#222d34] dark:border-[#222d34] safe-pt">
+      {/* Top Header & Tab Bar (hidden in dedicated Settings view to prevent duplicate headers/buttons) */}
+      {activeTab !== 'settings' && (
+        <>
+          <header className="h-16 px-4 flex items-center justify-between bg-[#202c33] dark:bg-[#202c33] text-[#aebac1] border-b border-[#222d34] dark:border-[#222d34] safe-pt">
         {/* User Brand & Identity */}
         <div className="flex items-center gap-3">
           <div
@@ -215,8 +182,29 @@ export const Sidebar: React.FC = () => {
           </div>
         </div>
 
-        {/* Action Buttons: Fullscreen, Theme, New Chat */}
-        <div className="flex items-center gap-1 text-[#aebac1]">
+        {/* Action Buttons: Story Rings, Fullscreen, Theme, New Chat, Overflow Menu */}
+        <div className="flex items-center gap-0.5 text-[#aebac1] relative">
+          {/* Quick Story Avatars matching header style */}
+          {stories.length > 0 && (
+            <div className="hidden xs:flex sm:flex items-center -space-x-2 space-x-reverse ml-1.5">
+              {stories.slice(0, 3).map((story, idx) => (
+                <button
+                  key={story.id}
+                  type="button"
+                  onClick={() => setActiveStoryIndex(idx)}
+                  title={story.contactName}
+                  className="w-7 h-7 rounded-full ring-2 ring-[#00a884] overflow-hidden bg-[#111b21] hover:scale-105 transition-transform"
+                >
+                  <img
+                    src={story.imageUrl || story.contactAvatar}
+                    alt={story.contactName}
+                    className="w-full h-full object-cover"
+                  />
+                </button>
+              ))}
+            </div>
+          )}
+
           {/* Fullscreen Button */}
           <button
             onClick={toggleFullscreen}
@@ -246,8 +234,100 @@ export const Sidebar: React.FC = () => {
           >
             <Plus className="w-5 h-5" />
           </button>
+
+          {/* Three-dot Overflow Menu Button */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setIsOverflowMenuOpen(prev => !prev)}
+              aria-label="المزيد من الخيارات"
+              title="المزيد"
+              className="min-h-[42px] min-w-[42px] flex items-center justify-center hover:bg-[#374248] rounded-full transition-colors text-[#e9edef]"
+            >
+              <MoreVertical className="w-5 h-5" />
+            </button>
+
+            {isOverflowMenuOpen && (
+              <>
+                <div
+                  className="fixed inset-0 z-40"
+                  onClick={() => setIsOverflowMenuOpen(false)}
+                />
+                <div
+                  role="menu"
+                  className="absolute left-0 top-12 w-56 bg-[#161e24] rounded-2xl shadow-2xl border border-[#222d34] py-2 z-50 text-right overflow-hidden"
+                >
+                  {[
+                    {
+                      label: 'مجموعة جديدة',
+                      onClick: () => setActiveFeatureSheet('new-group'),
+                    },
+                    {
+                      label: 'مجتمع جديد',
+                      onClick: () => setActiveFeatureSheet('new-community'),
+                    },
+                    {
+                      label: 'قوائم الرسائل الجماعية',
+                      onClick: () => setActiveFeatureSheet('broadcast-lists'),
+                    },
+                    {
+                      label: 'الأجهزة المرتبطة',
+                      onClick: () => setActiveFeatureSheet('linked-devices'),
+                    },
+                    {
+                      label: 'مميزة بنجمة',
+                      onClick: () => setActiveFeatureSheet('starred-messages'),
+                    },
+                    {
+                      label: 'قراءة الكل',
+                      onClick: () => {
+                        const marked = markAllChatsRead();
+                        setActionToast(
+                          marked > 0
+                            ? 'تم تحديد جميع المحادثات كمقروءة'
+                            : 'جميع المحادثات مقروءة بالفعل'
+                        );
+                        setTimeout(() => setActionToast(null), 3000);
+                      },
+                    },
+                    {
+                      label: 'خصوصية الحالة',
+                      onClick: () => setActiveFeatureSheet('status-privacy'),
+                    },
+                    {
+                      label: 'المناسبات',
+                      onClick: () => setActiveFeatureSheet('events'),
+                    },
+                    {
+                      label: 'الإعدادات',
+                      onClick: () => setActiveTab('settings'),
+                    },
+                  ].map(item => (
+                    <button
+                      key={item.label}
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setIsOverflowMenuOpen(false);
+                        item.onClick();
+                      }}
+                      className="w-full text-right px-5 py-3 min-h-[46px] text-[15px] font-medium text-[#e9edef] hover:bg-[#202c33] active:bg-[#2a3942] transition-colors flex items-center justify-start whitespace-nowrap"
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
         </div>
       </header>
+
+      {actionToast && (
+        <div className="mx-3 mt-2 px-3 py-2 rounded-xl bg-[#00a884]/15 border border-[#00a884]/35 text-xs text-[#00a884] text-center font-medium">
+          {actionToast}
+        </div>
+      )}
 
       {/* Tab Navigation Switcher */}
       <nav className="flex items-center justify-around bg-[#111b21] dark:bg-[#111b21] border-b border-[#222d34] text-xs font-medium text-[#8696a0]">
@@ -295,16 +375,14 @@ export const Sidebar: React.FC = () => {
 
         <button
           onClick={() => setActiveTab('settings')}
-          className={`flex-1 py-3 flex items-center justify-center gap-1.5 border-b-2 transition-colors ${
-            activeTab === 'settings'
-              ? 'border-[#00a884] text-[#00a884]'
-              : 'border-transparent hover:text-[#d1d7db]'
-          }`}
+          className="flex-1 py-3 flex items-center justify-center gap-1.5 border-b-2 border-transparent hover:text-[#d1d7db] transition-colors"
         >
           <Settings className="w-4 h-4" />
-          <span>الأمان</span>
+          <span>الإعدادات</span>
         </button>
       </nav>
+        </>
+      )}
 
       {/* Main Tab Content */}
       <div className="flex-1 overflow-y-auto">
@@ -678,213 +756,9 @@ export const Sidebar: React.FC = () => {
           </div>
         )}
 
-        {/* SETTINGS / SECURITY TAB */}
+        {/* SETTINGS TAB */}
         {activeTab === 'settings' && (
-          <div className="p-4 space-y-5">
-            {/* Storage Usage Stats Section */}
-            <div className="p-4 rounded-xl bg-[#202c33] border border-[#222d34]">
-              <StorageUsageStats />
-            </div>
-
-            {/* Akram's Interactive Profile Card */}
-            <div className="p-4 rounded-xl bg-[#202c33] border border-[#222d34] space-y-3">
-              <div className="flex items-center gap-3.5">
-                <button
-                  type="button"
-                  onClick={() => setIsProfileModalOpen(true)}
-                  className="relative group shrink-0"
-                  title="تغيير الصورة أو تعديل الملف الشخصي"
-                >
-                  <img
-                    src={userProfile.avatar}
-                    alt={userProfile.name}
-                    className="w-16 h-16 rounded-full object-cover ring-2 ring-[#00a884]"
-                  />
-                  <span className="absolute bottom-0 left-0 w-6 h-6 rounded-full bg-[#00a884] text-white flex items-center justify-center shadow-md group-hover:scale-110 transition-transform">
-                    <Camera className="w-3.5 h-3.5" />
-                  </span>
-                </button>
-
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-base font-bold text-[#e9edef] truncate">
-                      {userProfile.name}
-                    </h3>
-                    <button
-                      type="button"
-                      onClick={() => setIsProfileModalOpen(true)}
-                      className="px-2.5 py-1 rounded-lg bg-[#00a884]/15 hover:bg-[#00a884]/25 text-[#00a884] text-[11px] font-semibold flex items-center gap-1 shrink-0 transition-colors"
-                    >
-                      <Pencil className="w-3 h-3" />
-                      <span>تعديل</span>
-                    </button>
-                  </div>
-                  <span className="text-xs text-[#00a884] block font-mono mt-0.5" dir="ltr">
-                    {userProfile.phone}
-                  </span>
-                  <p className="text-xs text-[#8696a0] mt-1 line-clamp-2">
-                    {userProfile.about}
-                  </p>
-                </div>
-              </div>
-
-              {/* Quick Online Visibility Toggle */}
-              <div className="pt-2.5 border-t border-[#2a3942] flex items-center justify-between text-xs">
-                <span className="text-[#8696a0]">حالة الظهور الحالية:</span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    updateUserProfile({
-                      status: userProfile.status === 'online' ? 'offline' : 'online',
-                    })
-                  }
-                  className={`px-2.5 py-1 rounded-lg font-medium flex items-center gap-1.5 transition-colors ${
-                    userProfile.status === 'online'
-                      ? 'bg-[#00a884]/20 text-[#00a884]'
-                      : 'bg-[#2a3942] text-[#aebac1]'
-                  }`}
-                >
-                  <span
-                    className={`w-2 h-2 rounded-full ${
-                      userProfile.status === 'online' ? 'bg-[#00a884]' : 'bg-[#8696a0]'
-                    }`}
-                  />
-                  <span>{userProfile.status === 'online' ? 'متصل الآن' : 'مخفي (غير متصل)'}</span>
-                </button>
-              </div>
-
-              {/* Cloud Registration & SMS Verification Row */}
-              <div className="pt-2.5 border-t border-[#2a3942] flex items-center justify-between gap-2 text-xs">
-                <div className="min-w-0">
-                  <span className="text-[#8696a0] block">حالة تسجيل الحساب (المسجلين فقط):</span>
-                  <span
-                    className={`font-medium truncate block ${
-                      isCloudRegistered && isPhoneVerified ? 'text-[#00a884]' : 'text-amber-400'
-                    }`}
-                  >
-                    {isCloudRegistered && isPhoneVerified
-                      ? `مسجل وموثّق · ${verifiedPhone}`
-                      : 'غير مسجل بعد (لا يسمح ببدء محادثات)'}
-                  </span>
-                </div>
-
-                {isCloudRegistered && isPhoneVerified ? (
-                  <button
-                    type="button"
-                    onClick={() => void logoutAuth()}
-                    className="px-3 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 font-semibold flex items-center gap-1.5 shrink-0 transition-colors"
-                  >
-                    <LogOut className="w-3.5 h-3.5" />
-                    <span>خروج</span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setIsAuthScreenOpen(true)}
-                    className="px-3 py-1.5 rounded-lg bg-[#00a884] hover:bg-[#008f6f] text-white font-semibold flex items-center gap-1.5 shrink-0 transition-colors"
-                  >
-                    <LogIn className="w-3.5 h-3.5" />
-                    <span>تسجيل وتوثيق</span>
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {/* E2EE Security Shield Card */}
-            <div className="p-4 rounded-xl bg-gradient-to-br from-[#005c4b]/30 to-[#0b141a] border border-[#00a884]/40">
-              <div className="flex items-center gap-2 text-[#00a884] mb-2">
-                <ShieldCheck className="w-5 h-5 shrink-0" />
-                <span className="text-sm font-bold">تشفير تام بين الطرفين (E2EE)</span>
-              </div>
-              <p className="text-xs text-[#d1d7db] leading-relaxed">
-                رسائلك، مكالماتك، وملاحظاتك الصوتية مشفرة محلياً بواسطة معيار AES-GCM 256-bit عبر Web Crypto API. لا يمكن لأي وسيط خارجي فك تشفيرها.
-              </p>
-              <button
-                onClick={() => openSafetyModal()}
-                className="mt-3 w-full py-2 px-3 bg-[#00a884] hover:bg-[#008f6f] text-white text-xs font-semibold rounded-lg transition-colors flex items-center justify-center gap-1.5"
-              >
-                <Lock className="w-3.5 h-3.5" />
-                عرض رمز الأمان والـ QR الخاص بي
-              </button>
-            </div>
-
-            {/* Mobile Fullscreen & Display Options */}
-            <div className="p-4 rounded-xl bg-[#202c33] border border-[#222d34] space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2 text-[#e9edef]">
-                  <Smartphone className="w-4 h-4 text-[#00a884]" />
-                  <span className="text-xs font-semibold">شاشة الجوال والعرض</span>
-                </div>
-                <span className="text-[10px] text-[#00a884] bg-[#00a884]/20 px-2 py-0.5 rounded-full">
-                  {isFullscreen ? 'ملء الشاشة مفعّل' : 'عرض قياسي'}
-                </span>
-              </div>
-
-              {/* Fullscreen Button */}
-              <button
-                onClick={toggleFullscreen}
-                className="w-full py-2.5 px-3 bg-[#2a3942] hover:bg-[#32444f] text-[#e9edef] text-xs font-medium rounded-lg transition-colors flex items-center justify-between"
-              >
-                <div className="flex items-center gap-2">
-                  {isFullscreen ? (
-                    <Minimize className="w-4 h-4 text-[#00a884]" />
-                  ) : (
-                    <Maximize className="w-4 h-4 text-[#00a884]" />
-                  )}
-                  <span>{isFullscreen ? 'الخروج من وضع ملء الشاشة' : 'تشغيل التطبيق بملء الشاشة بالكامل'}</span>
-                </div>
-                <span className="text-[11px] text-[#8696a0]">
-                  {isFullscreen ? 'تصغير' : 'تكبير'}
-                </span>
-              </button>
-            </div>
-
-            {/* Application Info */}
-            <div className="p-3 rounded-xl bg-[#202c33] border border-[#222d34] text-xs text-[#8696a0] space-y-2">
-              <div className="flex justify-between">
-                <span>اسم التطبيق:</span>
-                <span className="text-[#e9edef] font-medium">واتساب أكرم</span>
-              </div>
-              <div className="flex justify-between">
-                <span>الإصدار:</span>
-                <span className="text-[#00a884] font-mono">v1.1.0</span>
-              </div>
-              <div className="flex justify-between">
-                <span>وضع العرض:</span>
-                <span className="text-[#00a884] font-medium">
-                  {isFullscreen ? 'ملء الشاشة (Fullscreen)' : 'متجاوب (Responsive 100dvh)'}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span>بروتوكول التشفير:</span>
-                <span className="text-[#00a884] font-mono">WebCrypto AES-256-GCM</span>
-              </div>
-              <div className="flex justify-between">
-                <span>المكالمات:</span>
-                <span className="text-[#e9edef]">WebRTC Peer Media Stream</span>
-              </div>
-            </div>
-
-
-            {/* Reset Local Data Card */}
-            <div className="p-4 rounded-xl bg-[#202c33] border border-rose-500/30 space-y-2.5">
-              <div className="flex items-center gap-2 text-rose-400">
-                <Trash2 className="w-4 h-4 shrink-0" />
-                <span className="text-xs font-bold">إدارة البيانات المحلية</span>
-              </div>
-              <p className="text-[11px] text-[#8696a0] leading-relaxed">
-                مسح جميع المحادثات وجهات الاتصال وسجل المكالمات والحالات المحفوظة محلياً على هذا الجهاز.
-              </p>
-              <button
-                type="button"
-                onClick={() => setIsClearDataModalOpen(true)}
-                className="w-full py-2.5 px-3 bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 text-xs font-semibold rounded-lg transition-colors flex items-center justify-center gap-2"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>مسح كافة البيانات المحلية</span>
-              </button>
-            </div>
-          </div>
+          <SettingsPanel onOpenClearData={() => setIsClearDataModalOpen(true)} />
         )}
       </div>
 
@@ -1047,11 +921,6 @@ export const Sidebar: React.FC = () => {
         </div>
       )}
 
-      {/* Storage & Service Worker Cache Statistics Modal */}
-      <StorageStatsModal
-        isOpen={isStorageModalOpen}
-        onClose={() => setIsStorageModalOpen(false)}
-      />
     </aside>
   );
 };

@@ -9,10 +9,11 @@ import {
   Image as ImageIcon,
   FileText,
   Lock,
+  Ban,
 } from 'lucide-react';
 
 export const MessageInput: React.FC = () => {
-  const { sendMessage, activeContact } = useChat();
+  const { sendMessage, activeContact, appPreferences, toggleBlockContact } = useChat();
   const [inputText, setInputText] = useState('');
   const [isEmojiPickerOpen, setIsEmojiPickerOpen] = useState(false);
   const [isAttachMenuOpen, setIsAttachMenuOpen] = useState(false);
@@ -97,6 +98,27 @@ export const MessageInput: React.FC = () => {
   };
 
   if (!activeContact) return null;
+
+  const isContactBlocked =
+    !activeContact.isGroup && appPreferences.blockedContactIds.includes(activeContact.id);
+
+  if (isContactBlocked) {
+    return (
+      <div className="bg-[#202c33] p-3 safe-pb border-t border-[#222d34] flex items-center justify-between gap-3 select-none">
+        <div className="flex items-center gap-2 text-xs text-[#aebac1]">
+          <Ban className="w-4 h-4 text-rose-400 shrink-0" />
+          <span>لقد قمت بحظر جهة الاتصال هذه.</span>
+        </div>
+        <button
+          type="button"
+          onClick={() => toggleBlockContact(activeContact.id)}
+          className="px-3.5 py-1.5 rounded-xl bg-[#00a884] hover:bg-[#008f6f] text-white text-xs font-semibold shrink-0 transition-colors"
+        >
+          إلغاء الحظر
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div className="bg-[#202c33] dark:bg-[#202c33] p-3 safe-pb border-t border-[#222d34] relative select-none">
@@ -226,6 +248,11 @@ export const MessageInput: React.FC = () => {
             type="text"
             value={inputText}
             onChange={e => setInputText(e.target.value)}
+            onKeyDown={e => {
+              if (e.key === 'Enter' && !appPreferences.enterIsSend) {
+                e.preventDefault();
+              }
+            }}
             placeholder="اكتب رسالة مشفرة بين الطرفين..."
             className="flex-1 bg-[#2a3942] rounded-xl px-4 py-2.5 text-sm text-[#e9edef] placeholder-[#8696a0] focus:outline-none focus:ring-1 focus:ring-[#00a884]"
           />

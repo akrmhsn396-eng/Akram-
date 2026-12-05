@@ -31,6 +31,13 @@ import {
   CallSession,
   CallType,
   MessageType,
+  CommunityItem,
+  BroadcastListItem,
+  LinkedDeviceItem,
+  StatusPrivacyConfig,
+  AppEventItem,
+  FeatureSheetType,
+  AppPreferences,
 } from '../types/chat';
 import { cryptoService } from '../services/cryptoService';
 import { audioService } from '../services/audioService';
@@ -179,6 +186,33 @@ interface ChatContextType {
     displayName?: string
   ) => Promise<{ success: boolean; error?: string }>;
   logoutAuth: () => Promise<void>;
+  // Integrated WhatsApp Overflow Features
+  activeFeatureSheet: FeatureSheetType | null;
+  setActiveFeatureSheet: (sheet: FeatureSheetType | null) => void;
+  createGroup: (name: string, memberIds: string[], description?: string) => ChatContact;
+  communities: CommunityItem[];
+  createCommunity: (name: string, description: string, groupIds: string[]) => CommunityItem;
+  sendCommunityAnnouncement: (communityId: string, text: string) => Promise<number>;
+  broadcastLists: BroadcastListItem[];
+  createBroadcastList: (name: string, recipientIds: string[]) => BroadcastListItem;
+  sendBroadcastMessage: (listId: string, text: string) => Promise<number>;
+  linkedDevices: LinkedDeviceItem[];
+  linkNewDevice: (deviceName: string, platform?: string) => LinkedDeviceItem;
+  unlinkDevice: (deviceId: string) => void;
+  starredMessageIds: string[];
+  toggleStarMessage: (messageId: string) => void;
+  markAllChatsRead: () => number;
+  statusPrivacy: StatusPrivacyConfig;
+  updateStatusPrivacy: (config: StatusPrivacyConfig) => void;
+  events: AppEventItem[];
+  createEvent: (event: Omit<AppEventItem, 'id' | 'createdAt' | 'rsvp'>) => AppEventItem;
+  updateEventRsvp: (eventId: string, rsvp: AppEventItem['rsvp']) => void;
+  deleteEvent: (eventId: string) => void;
+  sendMessageToContact: (contact: ChatContact, content: string) => Promise<boolean>;
+  appPreferences: AppPreferences;
+  updateAppPreferences: (updates: Partial<AppPreferences>) => void;
+  toggleBlockContact: (contactId: string) => void;
+  exportChatsBackup: () => void;
 }
 
 const ChatContext = createContext<ChatContextType | undefined>(undefined);
@@ -188,6 +222,36 @@ const STORAGE_KEYS = {
   calls: 'akram_whatsapp_calls_v2',
   stories: 'akram_whatsapp_stories_v2',
   auth: 'akram_whatsapp_auth_v2',
+  groups: 'akram_whatsapp_groups_v2',
+  groupMessages: 'akram_whatsapp_group_messages_v2',
+  communities: 'akram_whatsapp_communities_v2',
+  broadcasts: 'akram_whatsapp_broadcasts_v2',
+  devices: 'akram_whatsapp_devices_v2',
+  starred: 'akram_whatsapp_starred_v2',
+  statusPrivacy: 'akram_whatsapp_status_privacy_v2',
+  events: 'akram_whatsapp_events_v2',
+  preferences: 'akram_whatsapp_prefs_v2',
+};
+
+const defaultPreferences: AppPreferences = {
+  securityNotifications: true,
+  disappearingTimer: 'off',
+  readReceipts: true,
+  enterIsSend: true,
+  messageSounds: true,
+  groupSounds: true,
+  callRingtone: true,
+  autoDownloadWifi: true,
+  autoDownloadMobile: false,
+  familyRestrictUnknown: false,
+  familySafeMedia: true,
+  highContrast: false,
+  reduceMotion: false,
+  largeChatText: false,
+  chatWallpaper: 'default',
+  appLanguage: 'ar',
+  blockedContactIds: [],
+  recoveryEmail: '',
 };
 
 const initialUserProfile: UserProfile = {
@@ -235,7 +299,14 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [chatThreadsA, setChatThreadsA] = useState<CloudChatThreadItem[]>([]);
   const [chatThreadsB, setChatThreadsB] = useState<CloudChatThreadItem[]>([]);
   const [activeContact, setActiveContact] = useState<ChatContact | null>(null);
-  const [messages, setMessages] = useState<Record<string, ChatMessage[]>>({});
+  const [messages, setMessages] = useState<Record<string, ChatMessage[]>>(() => {
+    const savedGroups = safeStorage.getItem(STORAGE_KEYS.groupMessages);
+    try {
+      return savedGroups ? (JSON.parse(savedGroups) as Record<string, ChatMessage[]>) : {};
+    } catch {
+      return {};
+    }
+  });
   const localMediaCacheRef = useRef<Record<string, string>>({});
 
   const [callHistory, setCallHistory] = useState<CallRecord[]>(() => {
@@ -266,6 +337,102 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const [isAddStatusModalOpen, setIsAddStatusModalOpen] = useState(false);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
+  const [activeFeatureSheet, setActiveFeatureSheet] = useState<FeatureSheetType | null>(null);
+
+  // Integrated features persistent state
+  const [localGroups, setLocalGroups] = useState<ChatContact[]>(() => {
+    const saved = safeStorage.getItem(STORAGE_KEYS.groups);
+    try {
+      return saved ? (JSON.parse(saved) as ChatContact[]) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [communities, setCommunities] = useState<CommunityItem[]>(() => {
+    const saved = safeStorage.getItem(STORAGE_KEYS.communities);
+    try {
+      return saved ? (JSON.parse(saved) as CommunityItem[]) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [broadcastLists, setBroadcastLists] = useState<BroadcastListItem[]>(() => {
+    const saved = safeStorage.getItem(STORAGE_KEYS.broadcasts);
+    try {
+      return saved ? (JSON.parse(saved) as BroadcastListItem[]) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [linkedDevices, setLinkedDevices] = useState<LinkedDeviceItem[]>(() => {
+    const saved = safeStorage.getItem(STORAGE_KEYS.devices);
+    try {
+      const parsed = saved ? (JSON.parse(saved) as LinkedDeviceItem[]) : [];
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    } catch {
+      // ignore
+    }
+    const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+    const platformLabel = /Android/i.test(ua)
+      ? 'Android Web'
+      : /iPhone|iPad/i.test(ua)
+      ? 'iOS Safari'
+      : /Windows/i.test(ua)
+      ? 'Windows Browser'
+      : 'Web Session';
+    return [
+      {
+        id: 'device_current',
+        name: 'هذا الجهاز (الجلسة الحالية)',
+        platform: platformLabel,
+        linkedAt: Date.now(),
+        lastActiveAt: Date.now(),
+        isCurrent: true,
+      },
+    ];
+  });
+
+  const [starredMessageIds, setStarredMessageIds] = useState<string[]>(() => {
+    const saved = safeStorage.getItem(STORAGE_KEYS.starred);
+    try {
+      return saved ? (JSON.parse(saved) as string[]) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [statusPrivacy, setStatusPrivacy] = useState<StatusPrivacyConfig>(() => {
+    const saved = safeStorage.getItem(STORAGE_KEYS.statusPrivacy);
+    try {
+      return saved
+        ? (JSON.parse(saved) as StatusPrivacyConfig)
+        : { mode: 'contacts', excludedIds: [], includedIds: [] };
+    } catch {
+      return { mode: 'contacts', excludedIds: [], includedIds: [] };
+    }
+  });
+
+  const [events, setEvents] = useState<AppEventItem[]>(() => {
+    const saved = safeStorage.getItem(STORAGE_KEYS.events);
+    try {
+      return saved ? (JSON.parse(saved) as AppEventItem[]) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [appPreferences, setAppPreferences] = useState<AppPreferences>(() => {
+    const saved = safeStorage.getItem(STORAGE_KEYS.preferences);
+    try {
+      return saved ? { ...defaultPreferences, ...(JSON.parse(saved) as Partial<AppPreferences>) } : defaultPreferences;
+    } catch {
+      return defaultPreferences;
+    }
+  });
+  const appPreferencesRef = useRef<AppPreferences>(appPreferences);
 
   // Firebase Auth + Verified Phone Registration state
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
@@ -629,8 +796,12 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     }
 
+    for (const g of localGroups) {
+      byUid.set(g.id, g);
+    }
+
     return Array.from(byUid.values());
-  }, [isCloudRegistered, registeredUid, serverContacts, savedCloudContacts, chatThreadsA, chatThreadsB]);
+  }, [isCloudRegistered, registeredUid, serverContacts, savedCloudContacts, chatThreadsA, chatThreadsB, localGroups]);
 
   // Listen to messages of the currently open verified chat
   const activeChatId = activeContact?.chatId || null;
@@ -713,6 +884,85 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // ignore
     }
   }, [stories]);
+
+  useEffect(() => {
+    try {
+      safeStorage.setItem(STORAGE_KEYS.groups, JSON.stringify(localGroups));
+    } catch {
+      // ignore
+    }
+  }, [localGroups]);
+
+  useEffect(() => {
+    try {
+      const groupOnly: Record<string, ChatMessage[]> = {};
+      for (const [k, v] of Object.entries(messages)) {
+        if (k.startsWith('group_')) {
+          groupOnly[k] = v;
+        }
+      }
+      safeStorage.setItem(STORAGE_KEYS.groupMessages, JSON.stringify(groupOnly));
+    } catch {
+      // ignore
+    }
+  }, [messages]);
+
+  useEffect(() => {
+    try {
+      safeStorage.setItem(STORAGE_KEYS.communities, JSON.stringify(communities));
+    } catch {
+      // ignore
+    }
+  }, [communities]);
+
+  useEffect(() => {
+    try {
+      safeStorage.setItem(STORAGE_KEYS.broadcasts, JSON.stringify(broadcastLists));
+    } catch {
+      // ignore
+    }
+  }, [broadcastLists]);
+
+  useEffect(() => {
+    try {
+      safeStorage.setItem(STORAGE_KEYS.devices, JSON.stringify(linkedDevices));
+    } catch {
+      // ignore
+    }
+  }, [linkedDevices]);
+
+  useEffect(() => {
+    try {
+      safeStorage.setItem(STORAGE_KEYS.starred, JSON.stringify(starredMessageIds));
+    } catch {
+      // ignore
+    }
+  }, [starredMessageIds]);
+
+  useEffect(() => {
+    try {
+      safeStorage.setItem(STORAGE_KEYS.statusPrivacy, JSON.stringify(statusPrivacy));
+    } catch {
+      // ignore
+    }
+  }, [statusPrivacy]);
+
+  useEffect(() => {
+    try {
+      safeStorage.setItem(STORAGE_KEYS.events, JSON.stringify(events));
+    } catch {
+      // ignore
+    }
+  }, [events]);
+
+  useEffect(() => {
+    appPreferencesRef.current = appPreferences;
+    try {
+      safeStorage.setItem(STORAGE_KEYS.preferences, JSON.stringify(appPreferences));
+    } catch {
+      // ignore
+    }
+  }, [appPreferences]);
 
   // Synchronize HTML dark class for theme
   useEffect(() => {
@@ -1235,33 +1485,31 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [isCloudRegistered, verifiedPhone, userProfile.name, syncServerChats]
   );
 
-  /**
-   * Send encrypted message strictly to a verified registered user chat
-   */
-  const sendMessage = useCallback(
+  const sendMessageToContact = useCallback(
     async (
+      target: ChatContact,
       content: string,
       type: MessageType = 'text',
       mediaUrl?: string,
       audioDuration?: number
-    ) => {
+    ): Promise<boolean> => {
       const currentUser = auth.currentUser;
       const activeToken = authTokenRef.current;
-      if (
-        !activeContact ||
-        !activeContact.isRegistered ||
-        !activeContact.registeredUid ||
-        !activeContact.chatId ||
-        (!currentUser && !activeToken) ||
-        !isCloudRegistered
-      ) {
-        return;
+      const isLocalGroup = Boolean(target.isGroup || target.id.startsWith('group_'));
+
+      if (!isCloudRegistered && !isLocalGroup) {
+        return false;
+      }
+      if (!isLocalGroup && appPreferencesRef.current.blockedContactIds.includes(target.id)) {
+        return false;
+      }
+      if (!isLocalGroup && (!target.isRegistered || !target.registeredUid || !target.chatId || (!currentUser && !activeToken))) {
+        return false;
       }
 
-      const contactId = activeContact.id;
-      const chatId = activeContact.chatId;
-      const receiverUid = activeContact.registeredUid;
+      const contactId = target.id;
       const senderUid = currentUser?.uid || userProfile.id;
+      const receiverUid = target.registeredUid || contactId;
       const msgId = `msg_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
       const displayContent = type === 'image' ? `📷 صورة: ${content}` : content;
 
@@ -1276,7 +1524,6 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
         localMediaCacheRef.current[msgId] = mediaUrl;
       }
 
-      // Optimistic local append for instant responsiveness
       const optimisticMsg: ChatMessage = {
         id: msgId,
         senderId: senderUid,
@@ -1284,21 +1531,33 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
         content: displayContent,
         encryptedPayload,
         timestamp: Date.now(),
-        status: 'sent',
+        status: isLocalGroup ? 'delivered' : 'sent',
         type,
         mediaUrl,
         audioDuration,
         isEncrypted: true,
         isDeleted: false,
       };
+
       setMessages(prev => ({
         ...prev,
         [contactId]: [...(prev[contactId] || []), optimisticMsg],
       }));
 
+      if (isLocalGroup) {
+        if (appPreferencesRef.current.messageSounds && appPreferencesRef.current.groupSounds) {
+          try {
+            audioService.playSentSound();
+          } catch {
+            // audio fallback
+          }
+        }
+        return true;
+      }
+
       try {
-        if (activeToken) {
-          const res = await fetch(buildApiUrl(`/api/chats/${encodeURIComponent(chatId)}/messages`), {
+        if (activeToken && target.chatId) {
+          const res = await fetch(buildApiUrl(`/api/chats/${encodeURIComponent(target.chatId)}/messages`), {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
@@ -1318,12 +1577,12 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
           }
         }
 
-        if (currentUser) {
+        if (currentUser && target.chatId && target.registeredUid) {
           await sendCloudMessage({
-            chatId,
+            chatId: target.chatId,
             messageId: msgId,
             senderUid: currentUser.uid,
-            receiverUid,
+            receiverUid: target.registeredUid,
             content: displayContent,
             type,
             encryptedPayload,
@@ -1331,16 +1590,36 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
           });
         }
 
-        try {
-          audioService.playSentSound();
-        } catch {
-          // audio fallback
+        if (appPreferencesRef.current.messageSounds) {
+          try {
+            audioService.playSentSound();
+          } catch {
+            // audio fallback
+          }
         }
+        return true;
       } catch (err) {
         console.error('Failed sending message to registered contact:', err);
+        return false;
       }
     },
-    [activeContact, isCloudRegistered, userProfile.id, syncServerChats]
+    [isCloudRegistered, userProfile.id, syncServerChats]
+  );
+
+  /**
+   * Send encrypted message strictly to a verified registered user chat or local group
+   */
+  const sendMessage = useCallback(
+    async (
+      content: string,
+      type: MessageType = 'text',
+      mediaUrl?: string,
+      audioDuration?: number
+    ) => {
+      if (!activeContact) return;
+      await sendMessageToContact(activeContact, content, type, mediaUrl, audioDuration);
+    },
+    [activeContact, sendMessageToContact]
   );
 
   const replyToStory = useCallback(
@@ -1411,6 +1690,16 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const deleteChat = useCallback(
     async (contactId: string) => {
+      if (contactId.startsWith('group_')) {
+        setLocalGroups(prev => prev.filter(g => g.id !== contactId));
+        setMessages(prev => {
+          const copy = { ...prev };
+          delete copy[contactId];
+          return copy;
+        });
+        setActiveContact(null);
+        return;
+      }
       const currentUser = auth.currentUser;
       const activeToken = authTokenRef.current;
       if (activeToken && isCloudRegistered) {
@@ -1514,10 +1803,13 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const startCall = useCallback(
     (contact: ChatContact, type: CallType) => {
       if (!contact.isRegistered || !isCloudRegistered) return;
-      try {
-        audioService.startOutgoingRingtone();
-      } catch {
-        // fallback
+      if (appPreferencesRef.current.blockedContactIds.includes(contact.id)) return;
+      if (appPreferencesRef.current.callRingtone) {
+        try {
+          audioService.startOutgoingRingtone();
+        } catch {
+          // fallback
+        }
       }
       setCallSession({
         isActive: true,
@@ -1590,6 +1882,236 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setCallSession(prev => (prev ? { ...prev, isVideoOff: !prev.isVideoOff } : null));
   }, []);
 
+  // Integrated WhatsApp Overflow Menu Features
+  const createGroup = useCallback(
+    (name: string, memberIds: string[], description?: string): ChatContact => {
+      const cleanedName = name.trim() || 'مجموعة جديدة';
+      const groupId = `group_${Date.now()}`;
+      const newGroup: ChatContact = {
+        id: groupId,
+        isRegistered: true,
+        isGroup: true,
+        memberIds,
+        name: cleanedName,
+        phone: `${memberIds.length + 1} أعضاء`,
+        avatar: createSvgAvatar(cleanedName.slice(0, 2) || 'مج', '#0d9488'),
+        about: description?.trim() || `مجموعة مشفرة (${memberIds.length + 1} مشاركين)`,
+        unreadCount: 0,
+        isOnline: true,
+        lastSeen: 'مجموعة نشطة',
+        safetyNumber: userProfile.safetyNumber,
+        publicKeyFingerprint: `group:aes256:${groupId.slice(-8)}`,
+      };
+      setLocalGroups(prev => [newGroup, ...prev]);
+      const sysMsg: ChatMessage = {
+        id: `sys_${Date.now()}`,
+        senderId: 'system',
+        receiverId: groupId,
+        content: `تم إنشاء المجموعة "${cleanedName}" وتأمينها بتشفير طرف إلى طرف`,
+        timestamp: Date.now(),
+        status: 'read',
+        type: 'system',
+        isEncrypted: true,
+      };
+      setMessages(prev => ({ ...prev, [groupId]: [sysMsg] }));
+      setActiveContact(newGroup);
+      return newGroup;
+    },
+    [userProfile.safetyNumber]
+  );
+
+  const createCommunity = useCallback(
+    (name: string, description: string, groupIds: string[]): CommunityItem => {
+      const item: CommunityItem = {
+        id: `comm_${Date.now()}`,
+        name: name.trim() || 'مجتمع جديد',
+        description: description.trim() || 'مجتمع يجمع المجموعات ذات الصلة',
+        groupIds,
+        createdAt: Date.now(),
+      };
+      setCommunities(prev => [item, ...prev]);
+      return item;
+    },
+    []
+  );
+
+  const sendCommunityAnnouncement = useCallback(
+    async (communityId: string, text: string): Promise<number> => {
+      const comm = communities.find(c => c.id === communityId);
+      if (!comm || !text.trim()) return 0;
+      let sent = 0;
+      for (const gid of comm.groupIds) {
+        const target = contacts.find(c => c.id === gid);
+        if (target) {
+          const ok = await sendMessageToContact(target, `[إعلان من مجتمع ${comm.name}]\n${text.trim()}`);
+          if (ok) sent += 1;
+        }
+      }
+      return sent;
+    },
+    [communities, contacts, sendMessageToContact]
+  );
+
+  const createBroadcastList = useCallback(
+    (name: string, recipientIds: string[]): BroadcastListItem => {
+      const item: BroadcastListItem = {
+        id: `bcast_${Date.now()}`,
+        name: name.trim() || `قائمة رسائل جماعية (${recipientIds.length})`,
+        recipientIds,
+        createdAt: Date.now(),
+      };
+      setBroadcastLists(prev => [item, ...prev]);
+      return item;
+    },
+    []
+  );
+
+  const sendBroadcastMessage = useCallback(
+    async (listId: string, text: string): Promise<number> => {
+      const list = broadcastLists.find(b => b.id === listId);
+      if (!list || !text.trim()) return 0;
+      let sent = 0;
+      for (const rid of list.recipientIds) {
+        const target = contacts.find(c => c.id === rid);
+        if (target) {
+          const ok = await sendMessageToContact(target, text.trim());
+          if (ok) sent += 1;
+        }
+      }
+      setBroadcastLists(prev =>
+        prev.map(b => (b.id === listId ? { ...b, lastSentAt: Date.now() } : b))
+      );
+      return sent;
+    },
+    [broadcastLists, contacts, sendMessageToContact]
+  );
+
+  const linkNewDevice = useCallback(
+    (deviceName: string, platform: string = 'Companion Device'): LinkedDeviceItem => {
+      const device: LinkedDeviceItem = {
+        id: `dev_${Date.now()}`,
+        name: deviceName.trim() || 'جهاز مرتبط جديد',
+        platform,
+        linkedAt: Date.now(),
+        lastActiveAt: Date.now(),
+        isCurrent: false,
+      };
+      setLinkedDevices(prev => [device, ...prev]);
+      return device;
+    },
+    []
+  );
+
+  const unlinkDevice = useCallback((deviceId: string) => {
+    setLinkedDevices(prev => prev.filter(d => d.id !== deviceId || d.isCurrent));
+  }, []);
+
+  const toggleStarMessage = useCallback((messageId: string) => {
+    setStarredMessageIds(prev =>
+      prev.includes(messageId) ? prev.filter(id => id !== messageId) : [messageId, ...prev]
+    );
+  }, []);
+
+  const markAllChatsRead = useCallback((): number => {
+    let updatedCount = 0;
+    setMessages(prev => {
+      const next: Record<string, ChatMessage[]> = {};
+      for (const [cid, list] of Object.entries(prev)) {
+        next[cid] = list.map(m => {
+          if (m.senderId !== userProfile.id && m.status !== 'read') {
+            updatedCount += 1;
+            return { ...m, status: 'read' };
+          }
+          return m;
+        });
+      }
+      return next;
+    });
+    setServerContacts(prev =>
+      prev.map(c => {
+        if (c.unreadCount > 0) updatedCount += c.unreadCount;
+        return { ...c, unreadCount: 0 };
+      })
+    );
+    setLocalGroups(prev =>
+      prev.map(g => {
+        if (g.unreadCount > 0) updatedCount += g.unreadCount;
+        return { ...g, unreadCount: 0 };
+      })
+    );
+    return updatedCount;
+  }, [userProfile.id]);
+
+  const updateStatusPrivacy = useCallback((config: StatusPrivacyConfig) => {
+    setStatusPrivacy(config);
+  }, []);
+
+  const createEvent = useCallback(
+    (event: Omit<AppEventItem, 'id' | 'createdAt' | 'rsvp'>): AppEventItem => {
+      const item: AppEventItem = {
+        ...event,
+        id: `evt_${Date.now()}`,
+        rsvp: 'going',
+        createdAt: Date.now(),
+      };
+      setEvents(prev => [item, ...prev]);
+      return item;
+    },
+    []
+  );
+
+  const updateEventRsvp = useCallback((eventId: string, rsvp: AppEventItem['rsvp']) => {
+    setEvents(prev => prev.map(ev => (ev.id === eventId ? { ...ev, rsvp } : ev)));
+  }, []);
+
+  const deleteEvent = useCallback((eventId: string) => {
+    setEvents(prev => prev.filter(ev => ev.id !== eventId));
+  }, []);
+
+  const updateAppPreferences = useCallback((updates: Partial<AppPreferences>) => {
+    setAppPreferences(prev => ({ ...prev, ...updates }));
+  }, []);
+
+  const toggleBlockContact = useCallback((contactId: string) => {
+    setAppPreferences(prev => {
+      const exists = prev.blockedContactIds.includes(contactId);
+      return {
+        ...prev,
+        blockedContactIds: exists
+          ? prev.blockedContactIds.filter(id => id !== contactId)
+          : [...prev.blockedContactIds, contactId],
+      };
+    });
+  }, []);
+
+  const exportChatsBackup = useCallback(() => {
+    try {
+      const payload = {
+        app: 'akram-whatsapp',
+        version: '1.1.0',
+        exportedAt: new Date().toISOString(),
+        user: {
+          name: userProfile.name,
+          phone: userProfile.phone,
+        },
+        contactsCount: contacts.length,
+        groups: localGroups,
+        messages,
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `akram-whatsapp-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch {
+      // ignore download errors
+    }
+  }, [userProfile.name, userProfile.phone, contacts.length, localGroups, messages]);
+
   const contextValue = useMemo(
     () => ({
       userProfile,
@@ -1644,6 +2166,32 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
       signInWithGoogle,
       completePhoneAuth,
       logoutAuth,
+      activeFeatureSheet,
+      setActiveFeatureSheet,
+      createGroup,
+      communities,
+      createCommunity,
+      sendCommunityAnnouncement,
+      broadcastLists,
+      createBroadcastList,
+      sendBroadcastMessage,
+      linkedDevices,
+      linkNewDevice,
+      unlinkDevice,
+      starredMessageIds,
+      toggleStarMessage,
+      markAllChatsRead,
+      statusPrivacy,
+      updateStatusPrivacy,
+      events,
+      createEvent,
+      updateEventRsvp,
+      deleteEvent,
+      sendMessageToContact,
+      appPreferences,
+      updateAppPreferences,
+      toggleBlockContact,
+      exportChatsBackup,
     }),
     [
       userProfile,
@@ -1689,6 +2237,31 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
       signInWithGoogle,
       completePhoneAuth,
       logoutAuth,
+      activeFeatureSheet,
+      createGroup,
+      communities,
+      createCommunity,
+      sendCommunityAnnouncement,
+      broadcastLists,
+      createBroadcastList,
+      sendBroadcastMessage,
+      linkedDevices,
+      linkNewDevice,
+      unlinkDevice,
+      starredMessageIds,
+      toggleStarMessage,
+      markAllChatsRead,
+      statusPrivacy,
+      updateStatusPrivacy,
+      events,
+      createEvent,
+      updateEventRsvp,
+      deleteEvent,
+      sendMessageToContact,
+      appPreferences,
+      updateAppPreferences,
+      toggleBlockContact,
+      exportChatsBackup,
     ]
   );
 

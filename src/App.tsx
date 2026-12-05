@@ -10,6 +10,7 @@ import { StatusViewerModal } from './components/StatusViewerModal';
 import { AddStatusModal } from './components/AddStatusModal';
 import { ProfileEditModal } from './components/ProfileEditModal';
 import { PhoneAuthScreen } from './components/PhoneAuthScreen';
+import { OverflowMenuModals } from './components/OverflowMenuModals';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Lock, ShieldCheck } from 'lucide-react';
 
@@ -76,6 +77,7 @@ const ChatAppContent: React.FC = () => {
       <StatusViewerModal />
       <AddStatusModal />
       <ProfileEditModal />
+      <OverflowMenuModals />
       <PhoneAuthScreen />
     </div>
   );
