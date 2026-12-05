@@ -4,9 +4,9 @@
   "versionName": "1.0.0",
   "versionCode": 1,
   "fileName": "akram-whatsapp.apk",
-  "sizeBytes": 3374869,
-  "sizeMB": "3.22",
-  "sha256": "61974342aa28fca8369f6c7459c0e6728beed96d2a98cade1ef2c98e2d00f71e",
+  "sizeBytes": 4063423,
+  "sizeMB": "3.88",
+  "sha256": "fc1a4864c80f00de24fcdba17868060be7af5c4b1b46ac80ea68b6e79e12baa8",
   "signed": true,
   "signatureSchemes": [
     "v1",
@@ -15,5 +15,5 @@
   ],
   "minSdk": 23,
   "targetSdk": 35,
-  "builtAt": "2026-12-04T23:12:33.301Z"
+  "builtAt": "2026-12-05T00:07:21.718Z"
 }

@@ -10,7 +10,15 @@ import {
   MessageSquareLock,
   AlertTriangle,
   User,
+  Globe,
 } from 'lucide-react';
+import {
+  buildApiUrl,
+  getApiBaseUrl,
+  isNativeApp,
+  normalizeServerUrl,
+  saveApiBaseUrl,
+} from '../services/apiClient';
 
 interface CountryOption {
   code: string;
@@ -57,7 +65,14 @@ export const PhoneAuthScreen: React.FC = () => {
   const [otpDigits, setOtpDigits] = useState<string[]>(['', '', '', '', '', '']);
   const otpInputRefs = useRef<Array<HTMLInputElement | null>>([]);
 
+  const nativeApp = isNativeApp();
+  const [apiBaseUrl, setApiBaseUrl] = useState<string>(() => getApiBaseUrl());
+  const [serverInput, setServerInput] = useState<string>(() => getApiBaseUrl());
+  const [isServerConfigOpen, setIsServerConfigOpen] = useState<boolean>(() => nativeApp && !getApiBaseUrl());
+  const [isCheckingServer, setIsCheckingServer] = useState(false);
+
   const [smsConfigured, setSmsConfigured] = useState<boolean | null>(null);
+  const [serverReachable, setServerReachable] = useState<boolean | null>(null);
   const [challengeToken, setChallengeToken] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -67,21 +82,40 @@ export const PhoneAuthScreen: React.FC = () => {
   // Fetch TextBee gateway readiness from server
   useEffect(() => {
     if (!isAuthScreenOpen) return;
+    if (nativeApp && !apiBaseUrl) {
+      setSmsConfigured(null);
+      setServerReachable(false);
+      setIsServerConfigOpen(true);
+      return;
+    }
+
     let active = true;
-    fetch('/api/auth/config')
-      .then(res => (res.ok ? res.json() : null))
+    fetch(buildApiUrl('/api/auth/config'))
+      .then(async res => {
+        if (!res.ok) return null;
+        const data = await res.json().catch(() => null);
+        return data && data.provider === 'textbee.dev' ? data : null;
+      })
       .then(data => {
-        if (active && data) {
+        if (!active) return;
+        if (data) {
+          setServerReachable(true);
           setSmsConfigured(Boolean(data.smsConfigured));
+        } else {
+          setServerReachable(false);
+          setSmsConfigured(false);
         }
       })
       .catch(() => {
-        if (active) setSmsConfigured(false);
+        if (active) {
+          setServerReachable(false);
+          setSmsConfigured(false);
+        }
       });
     return () => {
       active = false;
     };
-  }, [isAuthScreenOpen]);
+  }, [isAuthScreenOpen, nativeApp, apiBaseUrl]);
 
   // Cooldown countdown timer for SMS resend
   useEffect(() => {
@@ -105,10 +139,58 @@ export const PhoneAuthScreen: React.FC = () => {
 
   const previewE164 = buildE164Phone();
 
+  const handleConnectServer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setStatusMsg(null);
+
+    const normalized = normalizeServerUrl(serverInput);
+    if (!normalized) {
+      setErrorMsg('يرجى إدخال رابط خادم صحيح يبدأ بـ https:// (مثل رابط مشروعك على Vercel).');
+      return;
+    }
+
+    setIsCheckingServer(true);
+    try {
+      const res = await fetch(`${normalized}/api/auth/config`);
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data || data.provider !== 'textbee.dev') {
+        setServerReachable(false);
+        setErrorMsg('الخادم لا يستجيب لواجهة واتساب أكرم. تأكد من رفع المشروع على الرابط بشكل صحيح.');
+        return;
+      }
+
+      const saved = saveApiBaseUrl(normalized);
+      if (saved) {
+        setApiBaseUrl(saved);
+        setServerInput(saved);
+      }
+      setServerReachable(true);
+      setSmsConfigured(Boolean(data.smsConfigured));
+      setIsServerConfigOpen(false);
+      setStatusMsg(
+        data.smsConfigured
+          ? 'تم ربط التطبيق بالخادم وتفعيل بوابة SMS بنجاح!'
+          : 'تم الاتصال بالخادم، يرجى التأكد من إضافة مفاتيح textbee.dev في متغيرات البيئة على الخادم.'
+      );
+    } catch {
+      setServerReachable(false);
+      setErrorMsg('تعذر الاتصال بالرابط المحدد. تأكد من اتصال الإنترنت وصحة الرابط.');
+    } finally {
+      setIsCheckingServer(false);
+    }
+  };
+
   const handleSendOtp = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     setErrorMsg(null);
     setStatusMsg(null);
+
+    if (nativeApp && !getApiBaseUrl()) {
+      setIsServerConfigOpen(true);
+      setErrorMsg('يرجى إدخال رابط الخادم (مثل رابط Vercel) وربطه أولاً لتفعيل إرسال SMS من تطبيق الأندرويد.');
+      return;
+    }
 
     const targetPhone = step === 'otp' && formattedPhone ? formattedPhone : buildE164Phone();
     if (!/^\+[1-9]\d{7,14}$/.test(targetPhone)) {
@@ -118,7 +200,7 @@ export const PhoneAuthScreen: React.FC = () => {
 
     setIsSubmitting(true);
     try {
-      const res = await fetch('/api/auth/send-otp', {
+      const res = await fetch(buildApiUrl('/api/auth/send-otp'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ phone: targetPhone }),
@@ -158,7 +240,7 @@ export const PhoneAuthScreen: React.FC = () => {
     setIsSubmitting(true);
     setErrorMsg(null);
     try {
-      const res = await fetch('/api/auth/verify-otp', {
+      const res = await fetch(buildApiUrl('/api/auth/verify-otp'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -259,8 +341,58 @@ export const PhoneAuthScreen: React.FC = () => {
           </p>
         </div>
 
-        {/* Gateway Configuration Notice (when TEXTBEE_API_KEY is not yet configured) */}
-        {smsConfigured === false && (
+        {/* Native APK Server URL Setup / Status */}
+        {nativeApp && (
+          <div className="mb-5 p-3.5 rounded-2xl bg-[#202c33] border border-[#2a3942] text-xs space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-[#00a884] font-semibold">
+                <Globe className="w-4 h-4 shrink-0" />
+                <span>اتصال تطبيق الأندرويد بالخادم</span>
+              </div>
+              {apiBaseUrl && !isServerConfigOpen && (
+                <button
+                  type="button"
+                  onClick={() => setIsServerConfigOpen(true)}
+                  className="text-[11px] text-[#00a884] hover:underline"
+                >
+                  تغيير الرابط
+                </button>
+              )}
+            </div>
+
+            {apiBaseUrl && !isServerConfigOpen ? (
+              <p className="text-[11px] text-[#8696a0] font-mono truncate" dir="ltr">
+                {apiBaseUrl}
+              </p>
+            ) : (
+              <form onSubmit={handleConnectServer} className="space-y-2">
+                <p className="text-[11px] text-[#8696a0] leading-relaxed">
+                  أدخل رابط الخادم المنشور (مثل رابط تطبيقك على Vercel) لربط بوابة SMS في هذه النسخة من التطبيق:
+                </p>
+                <div className="flex items-center gap-2" dir="ltr">
+                  <input
+                    type="url"
+                    required
+                    value={serverInput}
+                    onChange={e => setServerInput(e.target.value)}
+                    placeholder="https://your-app.vercel.app"
+                    className="flex-1 min-w-0 bg-[#111b21] border border-[#374248] rounded-xl px-3 py-2 text-xs font-mono text-[#e9edef] placeholder-[#8696a0] focus:outline-none focus:border-[#00a884]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={isCheckingServer}
+                    className="px-3 py-2 rounded-xl bg-[#00a884] hover:bg-[#008f6f] disabled:opacity-60 text-white text-xs font-semibold shrink-0 transition-colors"
+                  >
+                    {isCheckingServer ? 'جاري الفحص...' : 'ربط'}
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        )}
+
+        {/* Gateway Configuration Notice (when server is reachable and TEXTBEE_API_KEY is not configured) */}
+        {smsConfigured === false && serverReachable === true && (
           <div className="mb-5 p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 leading-relaxed flex items-start gap-2.5">
             <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
             <div>
@@ -269,7 +401,20 @@ export const PhoneAuthScreen: React.FC = () => {
               </span>
               أضف <code className="font-mono text-amber-100">TEXTBEE_API_KEY</code> و{' '}
               <code className="font-mono text-amber-100">TEXTBEE_DEVICE_ID</code> في{' '}
-              <span className="font-medium">Settings → Secrets</span> لتفعيل إرسال أكواد SMS عبر هاتفك.
+              <span className="font-medium">إعدادات الخادم / Secrets</span> لتفعيل إرسال أكواد SMS عبر هاتفك.
+            </div>
+          </div>
+        )}
+
+        {/* Server Unreachable Notice on Web */}
+        {!nativeApp && smsConfigured === false && serverReachable === false && (
+          <div className="mb-5 p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 leading-relaxed flex items-start gap-2.5">
+            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+            <div>
+              <span className="font-semibold block text-amber-300 mb-0.5">
+                تعذر الوصول إلى خادم التحقق
+              </span>
+              تأكد من تشغيل خادم التطبيق أو نشر المسارات البرمجية (`/api`) بشكل صحيح.
             </div>
           </div>
         )}

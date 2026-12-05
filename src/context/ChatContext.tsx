@@ -11,6 +11,7 @@ import {
 } from '../types/chat';
 import { cryptoService } from '../services/cryptoService';
 import { audioService } from '../services/audioService';
+import { buildApiUrl } from '../services/apiClient';
 
 // Safe localStorage wrapper that never throws in sandboxed iframes or private browsing
 const safeStorage = {
@@ -351,7 +352,7 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const logoutAuth = useCallback(async () => {
     if (authToken) {
       try {
-        await fetch('/api/auth/logout', {
+        await fetch(buildApiUrl('/api/auth/logout'), {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${authToken}`,

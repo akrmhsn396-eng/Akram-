@@ -32,6 +32,7 @@ import {
 import { ChatContact, CallRecord } from '../types/chat';
 import { useFullscreen } from '../hooks/useFullscreen';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import { buildApiUrl } from '../services/apiClient';
 
 interface ApkInfo {
   available: boolean;
@@ -86,7 +87,7 @@ export const Sidebar: React.FC = () => {
 
   useEffect(() => {
     let active = true;
-    fetch('/api/apk/info')
+    fetch(buildApiUrl('/api/apk/info'))
       .then(res => (res.ok ? res.json() : null))
       .then(data => {
         if (active && data && data.available) {
@@ -94,7 +95,7 @@ export const Sidebar: React.FC = () => {
         }
       })
       .catch(() => {
-        // Ignore when running standalone inside Capacitor APK or offline
+        // Ignore when running standalone without remote server configured
       });
     return () => {
       active = false;
@@ -856,7 +857,7 @@ export const Sidebar: React.FC = () => {
               )}
 
               <a
-                href={apkInfo?.downloadUrl || '/api/download/apk'}
+                href={buildApiUrl(apkInfo?.downloadUrl || '/api/download/apk')}
                 download={apkInfo?.fileName || 'akram-whatsapp.apk'}
                 className="w-full py-2.5 px-3 bg-[#00a884] hover:bg-[#008f6f] text-white text-xs font-semibold rounded-lg transition-colors flex items-center justify-center gap-2 shadow-md active:scale-[0.98]"
               >
