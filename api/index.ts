@@ -5,7 +5,9 @@ import path from 'path';
 
 const ROOT_DIR = process.cwd();
 const DOWNLOADS_DIR = path.resolve(ROOT_DIR, 'downloads');
-const DATA_DIR = path.resolve(ROOT_DIR, '.data');
+const DATA_DIR = process.env.VERCEL
+  ? path.resolve('/tmp', 'akram-whatsapp-data')
+  : path.resolve(ROOT_DIR, '.data');
 const STORE_FILE = path.resolve(DATA_DIR, 'akram-store.json');
 const SECRET_FILE = path.resolve(DATA_DIR, 'session.secret');
 
