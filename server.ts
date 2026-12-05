@@ -1,7 +1,7 @@
 import express from 'express';
 import path from 'path';
 import dotenv from 'dotenv';
-import { createApiApp } from './api/_app';
+import { createApiApp } from './api/index.ts';
 
 dotenv.config();
 
