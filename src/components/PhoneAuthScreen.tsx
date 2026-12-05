@@ -11,6 +11,8 @@ import {
   AlertTriangle,
   User,
   Globe,
+  ChevronDown,
+  Settings2,
 } from 'lucide-react';
 import {
   buildApiUrl,
@@ -68,7 +70,7 @@ export const PhoneAuthScreen: React.FC = () => {
   const nativeApp = isNativeApp();
   const [apiBaseUrl, setApiBaseUrl] = useState<string>(() => getApiBaseUrl());
   const [serverInput, setServerInput] = useState<string>(() => getApiBaseUrl());
-  const [isServerConfigOpen, setIsServerConfigOpen] = useState<boolean>(() => nativeApp && !getApiBaseUrl());
+  const [isServerConfigOpen, setIsServerConfigOpen] = useState<boolean>(false);
   const [isCheckingServer, setIsCheckingServer] = useState(false);
 
   const [smsConfigured, setSmsConfigured] = useState<boolean | null>(null);
@@ -85,7 +87,6 @@ export const PhoneAuthScreen: React.FC = () => {
     if (nativeApp && !apiBaseUrl) {
       setSmsConfigured(null);
       setServerReachable(false);
-      setIsServerConfigOpen(true);
       return;
     }
 
@@ -150,13 +151,25 @@ export const PhoneAuthScreen: React.FC = () => {
       return;
     }
 
+    try {
+      const host = new URL(normalized).hostname.toLowerCase();
+      if (host === 'textbee.dev' || host.endsWith('.textbee.dev')) {
+        setErrorMsg(
+          'هذا رابط موقع textbee.dev نفسه وليس خادم تطبيقك. أدخل هنا رابط مشروعك المنشور على Vercel (مثال: https://akram-whatsapp.vercel.app) لأن مفاتيح الإرسال محفوظة على خادم Vercel.'
+        );
+        return;
+      }
+    } catch {
+      // ignore
+    }
+
     setIsCheckingServer(true);
     try {
       const res = await fetch(`${normalized}/api/auth/config`);
       const data = await res.json().catch(() => null);
       if (!res.ok || !data || data.provider !== 'textbee.dev') {
         setServerReachable(false);
-        setErrorMsg('الخادم لا يستجيب لواجهة واتساب أكرم. تأكد من رفع المشروع على الرابط بشكل صحيح.');
+        setErrorMsg('هذا الرابط لا يستجيب لواجهة واتساب أكرم. تأكد من نشر المشروع بالكامل على Vercel.');
         return;
       }
 
@@ -171,7 +184,7 @@ export const PhoneAuthScreen: React.FC = () => {
       setStatusMsg(
         data.smsConfigured
           ? 'تم ربط التطبيق بالخادم وتفعيل بوابة SMS بنجاح!'
-          : 'تم الاتصال بالخادم، يرجى التأكد من إضافة مفاتيح textbee.dev في متغيرات البيئة على الخادم.'
+          : 'تم الاتصال بالخادم، أضف TEXTBEE_API_KEY في متغيرات البيئة على الخادم لتفعيل SMS.'
       );
     } catch {
       setServerReachable(false);
@@ -188,7 +201,7 @@ export const PhoneAuthScreen: React.FC = () => {
 
     if (nativeApp && !getApiBaseUrl()) {
       setIsServerConfigOpen(true);
-      setErrorMsg('يرجى إدخال رابط الخادم (مثل رابط Vercel) وربطه أولاً لتفعيل إرسال SMS من تطبيق الأندرويد.');
+      setErrorMsg('لإرسال رسائل SMS من تطبيق الأندرويد، اربط التطبيق أولاً برابط مشروعك المنشور على Vercel.');
       return;
     }
 
@@ -274,7 +287,6 @@ export const PhoneAuthScreen: React.FC = () => {
       return;
     }
 
-    // Handle multi-digit autofill / paste directly into an input
     if (digitsOnly.length > 1) {
       const next = ['', '', '', '', '', ''];
       digitsOnly
@@ -325,280 +337,299 @@ export const PhoneAuthScreen: React.FC = () => {
     }
   };
 
+  const connectedHostLabel = (() => {
+    if (!apiBaseUrl) return '';
+    try {
+      return new URL(apiBaseUrl).hostname;
+    } catch {
+      return apiBaseUrl;
+    }
+  })();
+
   return (
-    <div className="fixed inset-0 z-40 bg-[#0b141a] text-[#e9edef] flex flex-col items-center justify-center p-4 sm:p-6 overflow-y-auto safe-pt safe-pb select-none">
-      <div className="w-full max-w-md bg-[#111b21] border border-[#222d34] rounded-3xl p-6 sm:p-8 shadow-2xl">
-        {/* Brand Header */}
-        <div className="flex flex-col items-center text-center mb-6">
-          <div className="w-16 h-16 rounded-2xl bg-[#00a884]/15 border border-[#00a884]/35 flex items-center justify-center text-[#00a884] mb-4 shadow-lg">
-            <MessageSquareLock className="w-8 h-8" />
-          </div>
-          <h1 className="text-xl font-bold text-[#e9edef]">واتساب أكرم</h1>
-          <p className="text-xs text-[#8696a0] mt-1.5 leading-relaxed">
-            {step === 'phone'
-              ? 'سجّل دخولك برقم هاتفك لاستلام رمز التحقق عبر رسالة SMS'
-              : 'أدخل رمز التحقق المرسل عبر رسالة نصية إلى هاتفك'}
-          </p>
-        </div>
-
-        {/* Native APK Server URL Setup / Status */}
-        {nativeApp && (
-          <div className="mb-5 p-3.5 rounded-2xl bg-[#202c33] border border-[#2a3942] text-xs space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 text-[#00a884] font-semibold">
-                <Globe className="w-4 h-4 shrink-0" />
-                <span>اتصال تطبيق الأندرويد بالخادم</span>
-              </div>
-              {apiBaseUrl && !isServerConfigOpen && (
-                <button
-                  type="button"
-                  onClick={() => setIsServerConfigOpen(true)}
-                  className="text-[11px] text-[#00a884] hover:underline"
-                >
-                  تغيير الرابط
-                </button>
-              )}
+    <div className="fixed inset-0 z-40 bg-[#0b141a] bg-[radial-gradient(ellipse_at_top,_rgba(0,168,132,0.14),_transparent_55%)] text-[#e9edef] overflow-y-auto safe-pt safe-pb select-none">
+      <div className="min-h-full w-full flex items-center justify-center px-4 py-7 sm:p-6">
+        <div className="w-full max-w-[420px] bg-[#111b21]/95 backdrop-blur-md border border-[#222d34] rounded-3xl p-5 sm:p-7 shadow-[0_24px_60px_rgba(0,0,0,0.55)]">
+          {/* Brand Header */}
+          <div className="flex flex-col items-center text-center mb-5">
+            <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-[#00a884]/25 to-[#005c4b]/20 border border-[#00a884]/40 flex items-center justify-center text-[#00a884] mb-3.5 shadow-lg shadow-[#00a884]/10">
+              <MessageSquareLock className="w-7 h-7" />
             </div>
+            <h1 className="text-xl font-bold text-[#e9edef] tracking-tight">واتساب أكرم</h1>
+            <p className="text-xs text-[#8696a0] mt-1 leading-relaxed">
+              {step === 'phone'
+                ? 'سجّل دخولك برقم هاتفك لاستلام رمز التحقق عبر رسالة SMS'
+                : 'أدخل رمز التحقق المرسل عبر رسالة نصية إلى هاتفك'}
+            </p>
+          </div>
 
-            {apiBaseUrl && !isServerConfigOpen ? (
-              <p className="text-[11px] text-[#8696a0] font-mono truncate" dir="ltr">
-                {apiBaseUrl}
-              </p>
-            ) : (
-              <form onSubmit={handleConnectServer} className="space-y-2">
-                <p className="text-[11px] text-[#8696a0] leading-relaxed">
-                  أدخل رابط الخادم المنشور (مثل رابط تطبيقك على Vercel) لربط بوابة SMS في هذه النسخة من التطبيق:
-                </p>
-                <div className="flex items-center gap-2" dir="ltr">
-                  <input
-                    type="url"
-                    required
-                    value={serverInput}
-                    onChange={e => setServerInput(e.target.value)}
-                    placeholder="https://your-app.vercel.app"
-                    className="flex-1 min-w-0 bg-[#111b21] border border-[#374248] rounded-xl px-3 py-2 text-xs font-mono text-[#e9edef] placeholder-[#8696a0] focus:outline-none focus:border-[#00a884]"
+          {/* Compact Native APK Server Bar (non-intrusive unless expanded) */}
+          {nativeApp && (
+            <div className="mb-4 rounded-2xl bg-[#182229] border border-[#2a3942] px-3.5 py-2.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span
+                    className={`w-2 h-2 rounded-full shrink-0 ${
+                      apiBaseUrl && serverReachable ? 'bg-[#00a884]' : 'bg-amber-400'
+                    }`}
                   />
-                  <button
-                    type="submit"
-                    disabled={isCheckingServer}
-                    className="px-3 py-2 rounded-xl bg-[#00a884] hover:bg-[#008f6f] disabled:opacity-60 text-white text-xs font-semibold shrink-0 transition-colors"
-                  >
-                    {isCheckingServer ? 'جاري الفحص...' : 'ربط'}
-                  </button>
+                  <span className="text-[#d1d7db] truncate font-medium">
+                    {apiBaseUrl
+                      ? `الخادم: ${connectedHostLabel}`
+                      : 'ربط التطبيق بخادم Vercel'}
+                  </span>
                 </div>
-              </form>
-            )}
-          </div>
-        )}
-
-        {/* Gateway Configuration Notice (when server is reachable and TEXTBEE_API_KEY is not configured) */}
-        {smsConfigured === false && serverReachable === true && (
-          <div className="mb-5 p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 leading-relaxed flex items-start gap-2.5">
-            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-            <div>
-              <span className="font-semibold block text-amber-300 mb-0.5">
-                إعداد بوابة textbee.dev مطلوب للإرسال الفعلي
-              </span>
-              أضف <code className="font-mono text-amber-100">TEXTBEE_API_KEY</code> و{' '}
-              <code className="font-mono text-amber-100">TEXTBEE_DEVICE_ID</code> في{' '}
-              <span className="font-medium">إعدادات الخادم / Secrets</span> لتفعيل إرسال أكواد SMS عبر هاتفك.
-            </div>
-          </div>
-        )}
-
-        {/* Server Unreachable Notice on Web */}
-        {!nativeApp && smsConfigured === false && serverReachable === false && (
-          <div className="mb-5 p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 leading-relaxed flex items-start gap-2.5">
-            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-            <div>
-              <span className="font-semibold block text-amber-300 mb-0.5">
-                تعذر الوصول إلى خادم التحقق
-              </span>
-              تأكد من تشغيل خادم التطبيق أو نشر المسارات البرمجية (`/api`) بشكل صحيح.
-            </div>
-          </div>
-        )}
-
-        {/* Error Alert */}
-        {errorMsg && (
-          <div className="mb-4 p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-xs text-rose-200 leading-relaxed text-center">
-            {errorMsg}
-          </div>
-        )}
-
-        {/* Success Info Alert */}
-        {statusMsg && !errorMsg && (
-          <div className="mb-4 p-3 rounded-xl bg-[#00a884]/15 border border-[#00a884]/40 text-xs text-[#00a884] leading-relaxed flex items-center justify-center gap-2">
-            <CheckCircle2 className="w-4 h-4 shrink-0" />
-            <span>{statusMsg}</span>
-          </div>
-        )}
-
-        {/* STEP 1: PHONE INPUT */}
-        {step === 'phone' && (
-          <form onSubmit={handleSendOtp} className="space-y-4">
-            {/* Display Name */}
-            <div>
-              <label className="text-xs text-[#8696a0] flex items-center gap-1.5 mb-1.5">
-                <User className="w-3.5 h-3.5 text-[#00a884]" />
-                الاسم الظاهر في المحادثات
-              </label>
-              <input
-                type="text"
-                maxLength={40}
-                value={displayName}
-                onChange={e => setDisplayName(e.target.value)}
-                placeholder="أدخل اسمك الظاهر"
-                className="w-full bg-[#202c33] border border-[#2a3942] rounded-xl px-3.5 py-2.5 text-sm text-[#e9edef] placeholder-[#8696a0] focus:outline-none focus:border-[#00a884]"
-              />
-            </div>
-
-            {/* Country Selector */}
-            <div>
-              <label className="text-xs text-[#8696a0] block mb-1.5">الدولة / رمز الاتصال</label>
-              <select
-                value={dialCode}
-                onChange={e => setDialCode(e.target.value)}
-                className="w-full bg-[#202c33] border border-[#2a3942] rounded-xl px-3.5 py-2.5 text-sm text-[#e9edef] focus:outline-none focus:border-[#00a884]"
-              >
-                {COUNTRIES.map(c => (
-                  <option key={c.code} value={c.dial}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* Phone Number */}
-            <div>
-              <label className="text-xs text-[#8696a0] flex items-center gap-1.5 mb-1.5">
-                <Smartphone className="w-3.5 h-3.5 text-[#00a884]" />
-                رقم الهاتف
-              </label>
-              <div className="flex items-center gap-2" dir="ltr">
-                <span className="px-3 py-2.5 rounded-xl bg-[#202c33] border border-[#2a3942] text-sm font-mono text-[#00a884] shrink-0">
-                  {dialCode}
-                </span>
-                <input
-                  type="tel"
-                  inputMode="tel"
-                  autoComplete="tel-national"
-                  required
-                  value={localNumber}
-                  onChange={e => setLocalNumber(e.target.value)}
-                  placeholder="50 123 4567"
-                  className="w-full bg-[#202c33] border border-[#2a3942] rounded-xl px-3.5 py-2.5 text-sm font-mono text-[#e9edef] placeholder-[#8696a0] focus:outline-none focus:border-[#00a884]"
-                />
-              </div>
-              {localNumber.trim() && (
-                <p className="text-[11px] text-[#8696a0] mt-1.5 text-left font-mono" dir="ltr">
-                  {previewE164}
-                </p>
-              )}
-            </div>
-
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              className="w-full py-3 px-4 rounded-xl bg-[#00a884] hover:bg-[#008f6f] disabled:opacity-60 text-white text-sm font-semibold transition-colors flex items-center justify-center gap-2 shadow-lg"
-            >
-              <span>{isSubmitting ? 'جاري إرسال الرسالة النصية...' : 'إرسال رمز التحقق (SMS)'}</span>
-              <ArrowLeft className="w-4 h-4" />
-            </button>
-          </form>
-        )}
-
-        {/* STEP 2: 6-DIGIT OTP VERIFICATION */}
-        {step === 'otp' && (
-          <form
-            onSubmit={e => {
-              e.preventDefault();
-              void submitVerifyCode(otpDigits.join(''));
-            }}
-            className="space-y-5"
-          >
-            <div className="flex items-center justify-between text-xs bg-[#202c33] px-3.5 py-2.5 rounded-xl border border-[#2a3942]">
-              <button
-                type="button"
-                onClick={() => {
-                  setStep('phone');
-                  setErrorMsg(null);
-                  setStatusMsg(null);
-                }}
-                className="text-[#00a884] hover:underline flex items-center gap-1"
-              >
-                <ArrowRight className="w-3.5 h-3.5" />
-                <span>تغيير الرقم</span>
-              </button>
-              <span className="font-mono text-[#e9edef]" dir="ltr">
-                {formattedPhone}
-              </span>
-            </div>
-
-            {/* 6-Digit OTP Boxes */}
-            <div className="flex items-center justify-center gap-2 sm:gap-2.5" dir="ltr" onPaste={handlePaste}>
-              {otpDigits.map((digit, idx) => (
-                <input
-                  key={idx}
-                  ref={el => {
-                    otpInputRefs.current[idx] = el;
-                  }}
-                  type="text"
-                  inputMode="numeric"
-                  autoComplete={idx === 0 ? 'one-time-code' : 'off'}
-                  maxLength={6}
-                  value={digit}
-                  onChange={e => handleDigitChange(idx, e.target.value)}
-                  onKeyDown={e => handleDigitKeyDown(idx, e)}
-                  aria-label={`الرقم ${idx + 1} من رمز التحقق`}
-                  className="w-11 h-13 sm:w-12 sm:h-14 text-center text-xl font-bold font-mono bg-[#202c33] border border-[#2a3942] focus:border-[#00a884] rounded-xl text-[#e9edef] focus:outline-none transition-colors"
-                />
-              ))}
-            </div>
-
-            <button
-              type="submit"
-              disabled={isSubmitting || otpDigits.some(d => !d)}
-              className="w-full py-3 px-4 rounded-xl bg-[#00a884] hover:bg-[#008f6f] disabled:opacity-60 text-white text-sm font-semibold transition-colors flex items-center justify-center gap-2 shadow-lg"
-            >
-              <CheckCircle2 className="w-4 h-4" />
-              <span>{isSubmitting ? 'جاري التحقق...' : 'تأكيد الرمز والدخول'}</span>
-            </button>
-
-            <div className="flex items-center justify-center text-xs">
-              {cooldownSeconds > 0 ? (
-                <span className="text-[#8696a0] tabular-nums">
-                  يمكنك طلب رمز جديد خلال {cooldownSeconds} ثانية
-                </span>
-              ) : (
                 <button
                   type="button"
-                  disabled={isSubmitting}
-                  onClick={() => void handleSendOtp()}
-                  className="text-[#00a884] hover:underline flex items-center gap-1.5 font-medium"
+                  onClick={() => setIsServerConfigOpen(prev => !prev)}
+                  className="text-[11px] text-[#00a884] hover:text-[#25d366] font-semibold flex items-center gap-1 shrink-0 transition-colors"
                 >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  <span>إعادة إرسال الرمز عبر SMS</span>
+                  <Settings2 className="w-3.5 h-3.5" />
+                  <span>{isServerConfigOpen ? 'إغلاق' : apiBaseUrl ? 'تغيير' : 'إعداد الرابط'}</span>
                 </button>
+              </div>
+
+              {isServerConfigOpen && (
+                <form onSubmit={handleConnectServer} className="mt-3 pt-3 border-t border-[#2a3942] space-y-2.5">
+                  <div className="flex items-start gap-2 text-[11px] text-[#8696a0] leading-relaxed">
+                    <Globe className="w-3.5 h-3.5 text-[#00a884] shrink-0 mt-0.5" />
+                    <span>
+                      أدخل رابط تطبيقك المنشور على <strong className="text-[#e9edef]">Vercel</strong> (لا تدخل رابط textbee.dev هنا).
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2" dir="ltr">
+                    <input
+                      type="url"
+                      required
+                      value={serverInput}
+                      onChange={e => setServerInput(e.target.value)}
+                      placeholder="https://your-app.vercel.app"
+                      className="flex-1 min-w-0 bg-[#111b21] border border-[#374248] focus:border-[#00a884] rounded-xl px-3 py-2 text-xs font-mono text-[#e9edef] placeholder-[#8696a0] focus:outline-none"
+                    />
+                    <button
+                      type="submit"
+                      disabled={isCheckingServer}
+                      className="px-3.5 py-2 rounded-xl bg-[#00a884] hover:bg-[#008f6f] disabled:opacity-60 text-white text-xs font-semibold shrink-0 transition-colors"
+                    >
+                      {isCheckingServer ? 'فحص...' : 'ربط'}
+                    </button>
+                  </div>
+                </form>
               )}
             </div>
-          </form>
-        )}
+          )}
 
-        {/* Footer Info & Preview Bypass */}
-        <div className="mt-6 pt-4 border-t border-[#222d34] flex flex-col items-center gap-3 text-center">
-          <div className="flex items-center gap-1.5 text-[11px] text-[#8696a0]">
-            <ShieldCheck className="w-3.5 h-3.5 text-[#00a884]" />
-            <span>بوابة إرسال SMS عبر textbee.dev · جلسة مشفرة ومحمية</span>
+          {/* Gateway Configuration Notice (when server is reachable and TEXTBEE_API_KEY is not configured) */}
+          {smsConfigured === false && serverReachable === true && (
+            <div className="mb-4 p-3 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 leading-relaxed flex items-start gap-2.5">
+              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+              <div>
+                <span className="font-semibold block text-amber-300 mb-0.5">
+                  إعداد بوابة textbee.dev مطلوب على الخادم
+                </span>
+                أضف <code className="font-mono text-amber-100">TEXTBEE_API_KEY</code> و{' '}
+                <code className="font-mono text-amber-100">TEXTBEE_DEVICE_ID</code> في إعدادات البيئة لتفعيل SMS.
+              </div>
+            </div>
+          )}
+
+          {/* Server Unreachable Notice on Web */}
+          {!nativeApp && smsConfigured === false && serverReachable === false && (
+            <div className="mb-4 p-3 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 leading-relaxed flex items-start gap-2.5">
+              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+              <div>
+                <span className="font-semibold block text-amber-300 mb-0.5">
+                  تعذر الوصول إلى خادم التحقق
+                </span>
+                تأكد من تشغيل خادم التطبيق أو نشر المسارات البرمجية بشكل صحيح.
+              </div>
+            </div>
+          )}
+
+          {/* Error Alert */}
+          {errorMsg && (
+            <div className="mb-4 p-3 rounded-2xl bg-rose-500/15 border border-rose-500/35 text-xs text-rose-200 leading-relaxed text-center">
+              {errorMsg}
+            </div>
+          )}
+
+          {/* Success Info Alert */}
+          {statusMsg && !errorMsg && (
+            <div className="mb-4 p-3 rounded-2xl bg-[#00a884]/15 border border-[#00a884]/35 text-xs text-[#00a884] leading-relaxed flex items-center justify-center gap-2 text-center">
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>{statusMsg}</span>
+            </div>
+          )}
+
+          {/* STEP 1: PHONE INPUT */}
+          {step === 'phone' && (
+            <form onSubmit={handleSendOtp} className="space-y-4">
+              {/* Display Name */}
+              <div>
+                <label className="text-xs text-[#8696a0] flex items-center gap-1.5 mb-1.5">
+                  <User className="w-3.5 h-3.5 text-[#00a884]" />
+                  <span>الاسم الظاهر في المحادثات</span>
+                </label>
+                <input
+                  type="text"
+                  maxLength={40}
+                  value={displayName}
+                  onChange={e => setDisplayName(e.target.value)}
+                  placeholder="أدخل اسمك الظاهر"
+                  className="w-full bg-[#182229] border border-[#2a3942] focus:border-[#00a884] focus:ring-2 focus:ring-[#00a884]/20 rounded-xl px-3.5 py-2.5 text-sm text-[#e9edef] placeholder-[#8696a0] focus:outline-none transition-all"
+                />
+              </div>
+
+              {/* Country Selector */}
+              <div>
+                <label className="text-xs text-[#8696a0] block mb-1.5">الدولة / رمز الاتصال</label>
+                <div className="relative">
+                  <select
+                    value={dialCode}
+                    onChange={e => setDialCode(e.target.value)}
+                    className="w-full appearance-none bg-[#182229] border border-[#2a3942] focus:border-[#00a884] focus:ring-2 focus:ring-[#00a884]/20 rounded-xl pr-3.5 pl-9 py-2.5 text-sm text-[#e9edef] focus:outline-none transition-all"
+                  >
+                    {COUNTRIES.map(c => (
+                      <option key={c.code} value={c.dial}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown className="w-4 h-4 text-[#8696a0] pointer-events-none absolute left-3 top-1/2 -translate-y-1/2" />
+                </div>
+              </div>
+
+              {/* Phone Number */}
+              <div>
+                <label className="text-xs text-[#8696a0] flex items-center gap-1.5 mb-1.5">
+                  <Smartphone className="w-3.5 h-3.5 text-[#00a884]" />
+                  <span>رقم الهاتف</span>
+                </label>
+                <div className="flex items-center gap-2" dir="ltr">
+                  <span className="px-3.5 py-2.5 rounded-xl bg-[#182229] border border-[#2a3942] text-sm font-mono font-semibold text-[#00a884] shrink-0">
+                    {dialCode}
+                  </span>
+                  <input
+                    type="tel"
+                    inputMode="tel"
+                    autoComplete="tel-national"
+                    required
+                    value={localNumber}
+                    onChange={e => setLocalNumber(e.target.value)}
+                    placeholder="50 123 4567"
+                    className="w-full bg-[#182229] border border-[#2a3942] focus:border-[#00a884] focus:ring-2 focus:ring-[#00a884]/20 rounded-xl px-3.5 py-2.5 text-sm font-mono text-[#e9edef] placeholder-[#8696a0] focus:outline-none transition-all"
+                  />
+                </div>
+                {localNumber.trim() && (
+                  <p className="text-[11px] text-[#8696a0] mt-1.5 text-left font-mono" dir="ltr">
+                    {previewE164}
+                  </p>
+                )}
+              </div>
+
+              <button
+                type="submit"
+                disabled={isSubmitting}
+                className="w-full py-3 px-4 rounded-xl bg-[#00a884] hover:bg-[#008f6f] active:scale-[0.99] disabled:opacity-60 text-white text-sm font-semibold transition-all flex items-center justify-center gap-2 shadow-lg shadow-[#00a884]/20"
+              >
+                <span>{isSubmitting ? 'جاري إرسال الرسالة النصية...' : 'إرسال رمز التحقق (SMS)'}</span>
+                <ArrowLeft className="w-4 h-4" />
+              </button>
+            </form>
+          )}
+
+          {/* STEP 2: 6-DIGIT OTP VERIFICATION */}
+          {step === 'otp' && (
+            <form
+              onSubmit={e => {
+                e.preventDefault();
+                void submitVerifyCode(otpDigits.join(''));
+              }}
+              className="space-y-5"
+            >
+              <div className="flex items-center justify-between text-xs bg-[#182229] px-3.5 py-2.5 rounded-xl border border-[#2a3942]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStep('phone');
+                    setErrorMsg(null);
+                    setStatusMsg(null);
+                  }}
+                  className="text-[#00a884] hover:underline flex items-center gap-1"
+                >
+                  <ArrowRight className="w-3.5 h-3.5" />
+                  <span>تغيير الرقم</span>
+                </button>
+                <span className="font-mono text-[#e9edef]" dir="ltr">
+                  {formattedPhone}
+                </span>
+              </div>
+
+              {/* 6-Digit OTP Boxes */}
+              <div className="flex items-center justify-center gap-2 sm:gap-2.5" dir="ltr" onPaste={handlePaste}>
+                {otpDigits.map((digit, idx) => (
+                  <input
+                    key={idx}
+                    ref={el => {
+                      otpInputRefs.current[idx] = el;
+                    }}
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete={idx === 0 ? 'one-time-code' : 'off'}
+                    maxLength={6}
+                    value={digit}
+                    onChange={e => handleDigitChange(idx, e.target.value)}
+                    onKeyDown={e => handleDigitKeyDown(idx, e)}
+                    aria-label={`الرقم ${idx + 1} من رمز التحقق`}
+                    className="w-11 h-12 sm:w-12 sm:h-13 text-center text-xl font-bold font-mono bg-[#182229] border border-[#2a3942] focus:border-[#00a884] focus:ring-2 focus:ring-[#00a884]/20 rounded-xl text-[#e9edef] focus:outline-none transition-all"
+                  />
+                ))}
+              </div>
+
+              <button
+                type="submit"
+                disabled={isSubmitting || otpDigits.some(d => !d)}
+                className="w-full py-3 px-4 rounded-xl bg-[#00a884] hover:bg-[#008f6f] disabled:opacity-60 text-white text-sm font-semibold transition-all flex items-center justify-center gap-2 shadow-lg shadow-[#00a884]/20"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                <span>{isSubmitting ? 'جاري التحقق...' : 'تأكيد الرمز والدخول'}</span>
+              </button>
+
+              <div className="flex items-center justify-center text-xs">
+                {cooldownSeconds > 0 ? (
+                  <span className="text-[#8696a0] tabular-nums">
+                    يمكنك طلب رمز جديد خلال {cooldownSeconds} ثانية
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={() => void handleSendOtp()}
+                    className="text-[#00a884] hover:underline flex items-center gap-1.5 font-medium"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>إعادة إرسال الرمز عبر SMS</span>
+                  </button>
+                )}
+              </div>
+            </form>
+          )}
+
+          {/* Footer Info & Preview Bypass */}
+          <div className="mt-5 pt-4 border-t border-[#222d34] flex flex-col items-center gap-2.5 text-center">
+            <div className="flex items-center gap-1.5 text-[11px] text-[#8696a0]">
+              <ShieldCheck className="w-3.5 h-3.5 text-[#00a884]" />
+              <span>بوابة إرسال SMS عبر textbee.dev · جلسة مشفرة ومحمية</span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setIsAuthScreenOpen(false)}
+              className="text-xs text-[#8696a0] hover:text-[#e9edef] underline-offset-4 hover:underline transition-colors"
+            >
+              الدخول لمعاينة المحادثات بدون توثيق الآن
+            </button>
           </div>
-
-          <button
-            type="button"
-            onClick={() => setIsAuthScreenOpen(false)}
-            className="text-xs text-[#8696a0] hover:text-[#e9edef] underline-offset-4 hover:underline transition-colors"
-          >
-            الدخول لمعاينة المحادثات بدون توثيق الآن
-          </button>
         </div>
       </div>
     </div>
