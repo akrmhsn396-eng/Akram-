@@ -1,11 +1,15 @@
 export interface UserProfile {
   id: string;
+  uid?: string;
+  email?: string;
   name: string;
   phone: string;
+  phoneHash?: string;
   avatar: string;
   about: string;
   status: 'online' | 'offline';
   safetyNumber: string;
+  isCloudRegistered?: boolean;
 }
 
 export type MessageType = 'text' | 'image' | 'audio' | 'system';
@@ -32,6 +36,10 @@ export interface ChatMessage {
 
 export interface ChatContact {
   id: string;
+  registeredUid?: string;
+  phoneHash?: string;
+  chatId?: string;
+  isRegistered?: boolean;
   name: string;
   phone: string;
   avatar: string;

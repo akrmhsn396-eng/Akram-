@@ -23,10 +23,30 @@
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+      html, body {
+        background-color: #0b141a !important;
+        color: #e9edef;
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+      }
+    </style>
   </head>
-  <body class="bg-[#0b141a] text-slate-100 antialiased selection:bg-[#00a884] selection:text-white overflow-hidden">
-    <div id="root"></div>
+  <body class="bg-[#0b141a] text-slate-100 antialiased selection:bg-[#00a884] selection:text-white overflow-hidden" style="background-color: #0b141a !important;">
+    <div id="root">
+      <div style="width: 100vw; height: 100vh; background-color: #0b141a; display: flex; flex-direction: column; align-items: center; justify-content: center; font-family: 'Cairo', system-ui, sans-serif; color: #e9edef;">
+        <div style="width: 56px; height: 56px; border-radius: 16px; background: rgba(0, 168, 132, 0.2); border: 1px solid rgba(0, 168, 132, 0.4); display: flex; align-items: center; justify-content: center; margin-bottom: 16px;">
+          <svg style="width: 28px; height: 28px; color: #00a884;" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/>
+          </svg>
+        </div>
+        <div style="font-weight: bold; font-size: 16px; margin-bottom: 6px;">واتساب أكرم</div>
+        <div style="font-size: 12px; color: #8696a0;">جاري تحميل المحادثات المشفرة...</div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

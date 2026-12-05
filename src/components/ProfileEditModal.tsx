@@ -223,18 +223,34 @@ export const ProfileEditModal: React.FC = () => {
 
           {/* Phone */}
           <div>
-            <label className="text-xs text-[#8696a0] flex items-center gap-1.5 mb-1.5">
-              <Phone className="w-3.5 h-3.5 text-[#00a884]" />
-              رقم الهاتف
+            <label className="text-xs text-[#8696a0] flex items-center justify-between gap-1.5 mb-1.5">
+              <span className="flex items-center gap-1.5">
+                <Phone className="w-3.5 h-3.5 text-[#00a884]" />
+                رقم الهاتف
+              </span>
+              {userProfile.isCloudRegistered && (
+                <span className="text-[10px] text-[#00a884] bg-[#00a884]/15 px-2 py-0.5 rounded-full font-medium">
+                  رقم موثّق
+                </span>
+              )}
             </label>
             <input
               type="tel"
               required
               dir="ltr"
+              readOnly={Boolean(userProfile.isCloudRegistered)}
               value={phone}
-              onChange={e => setPhone(e.target.value)}
-              placeholder="+966 50 123 4567"
-              className="w-full bg-[#111b21] border border-[#374248] rounded-xl px-3.5 py-2.5 text-sm text-[#e9edef] font-mono text-left focus:outline-none focus:border-[#00a884]"
+              onChange={e => {
+                if (!userProfile.isCloudRegistered) {
+                  setPhone(e.target.value);
+                }
+              }}
+              placeholder="+967 738 766 810"
+              className={`w-full bg-[#111b21] border border-[#374248] rounded-xl px-3.5 py-2.5 text-sm font-mono text-left focus:outline-none ${
+                userProfile.isCloudRegistered
+                  ? 'text-[#8696a0] cursor-not-allowed'
+                  : 'text-[#e9edef] focus:border-[#00a884]'
+              }`}
             />
           </div>
 

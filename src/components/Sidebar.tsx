@@ -19,7 +19,6 @@ import {
   Lock,
   Maximize,
   Minimize,
-  Download,
   Smartphone,
   Eye,
   Pencil,
@@ -28,22 +27,20 @@ import {
   LogOut,
   Trash2,
   AlertTriangle,
+  ChevronDown,
+  UserCheck,
+  ShieldAlert,
+  HardDrive,
 } from 'lucide-react';
 import { ChatContact, CallRecord } from '../types/chat';
 import { useFullscreen } from '../hooks/useFullscreen';
-import { usePWAInstall } from '../hooks/usePWAInstall';
-import { buildApiUrl } from '../services/apiClient';
-
-interface ApkInfo {
-  available: boolean;
-  downloadUrl: string;
-  fileName: string;
-  sizeMB: string;
-  packageId?: string;
-  versionName?: string;
-  sha256?: string;
-  signed?: boolean;
-}
+import { COUNTRIES } from './PhoneAuthScreen';
+import { StorageStatsModal } from './StorageStatsModal';
+import { StorageUsageStats } from './StorageUsageStats';
+import {
+  collectAppStorageSnapshot,
+  formatBytes,
+} from '../services/storageAnalyticsService';
 
 export const Sidebar: React.FC = () => {
   const {
@@ -68,6 +65,7 @@ export const Sidebar: React.FC = () => {
     updateUserProfile,
     clearAllAppData,
     setIsProfileModalOpen,
+    isCloudRegistered,
     isPhoneVerified,
     verifiedPhone,
     setIsAuthScreenOpen,
@@ -78,29 +76,34 @@ export const Sidebar: React.FC = () => {
   const [isAddContactModalOpen, setIsAddContactModalOpen] = useState(false);
   const [isClearDataModalOpen, setIsClearDataModalOpen] = useState(false);
   const [newContactName, setNewContactName] = useState('');
+  const [newContactDial, setNewContactDial] = useState('+967');
   const [newContactPhone, setNewContactPhone] = useState('');
-  const [showIOSModal, setShowIOSModal] = useState(false);
-  const [apkInfo, setApkInfo] = useState<ApkInfo | null>(null);
+  const [contactCheckError, setContactCheckError] = useState<string | null>(null);
+  const [isCheckingContact, setIsCheckingContact] = useState(false);
+  const [isStorageModalOpen, setIsStorageModalOpen] = useState(false);
+  const [storageQuickSummary, setStorageQuickSummary] = useState<{
+    totalLabel: string;
+    localLabel: string;
+    swLabel: string;
+  } | null>(null);
 
   const { isFullscreen, toggleFullscreen } = useFullscreen();
-  const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
 
   useEffect(() => {
+    if (activeTab !== 'settings' && !isStorageModalOpen) return;
     let active = true;
-    fetch(buildApiUrl('/api/apk/info'))
-      .then(res => (res.ok ? res.json() : null))
-      .then(data => {
-        if (active && data && data.available) {
-          setApkInfo(data);
-        }
-      })
-      .catch(() => {
-        // Ignore when running standalone without remote server configured
+    void collectAppStorageSnapshot().then(snap => {
+      if (!active) return;
+      setStorageQuickSummary({
+        totalLabel: formatBytes(snap.totalAppFootprintBytes),
+        localLabel: formatBytes(snap.localStorageStats.totalBytes),
+        swLabel: formatBytes(snap.serviceWorkerStats.totalCachedBytes),
       });
+    });
     return () => {
       active = false;
     };
-  }, []);
+  }, [activeTab, isStorageModalOpen]);
 
   // Filtered contacts
   const filteredContacts = contacts.filter(contact => {
@@ -115,13 +118,28 @@ export const Sidebar: React.FC = () => {
     return true;
   });
 
-  const handleCreateContact = (e: React.FormEvent) => {
+  const handleCreateContact = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newContactName.trim() || !newContactPhone.trim()) return;
-    addContact(newContactName.trim(), newContactPhone.trim());
-    setNewContactName('');
-    setNewContactPhone('');
-    setIsAddContactModalOpen(false);
+    setContactCheckError(null);
+    if (!newContactPhone.trim()) {
+      setContactCheckError('يرجى إدخال رقم الهاتف.');
+      return;
+    }
+
+    setIsCheckingContact(true);
+    try {
+      const result = await addContact(newContactPhone.trim(), newContactName.trim(), newContactDial);
+      if (!result.success) {
+        setContactCheckError(result.error || 'لا يمكن بدء الدردشة مع مستخدم غير مسجل.');
+        return;
+      }
+      setNewContactName('');
+      setNewContactPhone('');
+      setContactCheckError(null);
+      setIsAddContactModalOpen(false);
+    } finally {
+      setIsCheckingContact(false);
+    }
   };
 
   const formatCallTime = (timestamp: number) => {
@@ -208,17 +226,6 @@ export const Sidebar: React.FC = () => {
             {isFullscreen ? <Minimize className="w-4 h-4" /> : <Maximize className="w-4 h-4" />}
           </button>
 
-          {/* Install Button (PWA) if eligible */}
-          {isInstallable && (
-            <button
-              onClick={install}
-              title="تثبيت التطبيق على الجوال"
-              className="p-2 hover:bg-[#374248] rounded-full text-[#00a884] transition-colors"
-            >
-              <Download className="w-4 h-4" />
-            </button>
-          )}
-
           {/* Theme Toggle */}
           <button
             onClick={toggleTheme}
@@ -230,7 +237,10 @@ export const Sidebar: React.FC = () => {
 
           {/* New Chat Button */}
           <button
-            onClick={() => setIsAddContactModalOpen(true)}
+            onClick={() => {
+              setContactCheckError(null);
+              setIsAddContactModalOpen(true);
+            }}
             title="محادثة جديدة"
             className="p-2 hover:bg-[#374248] rounded-full transition-colors text-[#aebac1]"
           >
@@ -422,18 +432,39 @@ export const Sidebar: React.FC = () => {
 
               {filteredContacts.length === 0 && (
                 <div className="p-8 text-center text-[#8696a0] text-sm space-y-3">
-                  {contacts.length === 0 ? (
+                  {!isCloudRegistered ? (
                     <>
-                      <MessageSquare className="w-10 h-10 mx-auto text-[#00a884]/70" />
+                      <ShieldAlert className="w-10 h-10 mx-auto text-amber-400/80" />
                       <div>
-                        <p className="text-[#e9edef] font-semibold">لا توجد محادثات بعد</p>
-                        <p className="text-xs text-[#8696a0] mt-1">
-                          أضف جهة اتصال جديدة لبدء محادثة مشفرة.
+                        <p className="text-[#e9edef] font-semibold">سجّل دخولك لبدء المحادثات</p>
+                        <p className="text-xs text-[#8696a0] mt-1 leading-relaxed">
+                          التواصل حصري بين المستخدمين المسجلين والموثقين في واتساب أكرم.
                         </p>
                       </div>
                       <button
                         type="button"
-                        onClick={() => setIsAddContactModalOpen(true)}
+                        onClick={() => setIsAuthScreenOpen(true)}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#00a884] hover:bg-[#008f6f] text-white text-xs font-semibold transition-colors"
+                      >
+                        <LogIn className="w-4 h-4" />
+                        <span>تسجيل الدخول وتوثيق الحساب</span>
+                      </button>
+                    </>
+                  ) : contacts.length === 0 ? (
+                    <>
+                      <MessageSquare className="w-10 h-10 mx-auto text-[#00a884]/70" />
+                      <div>
+                        <p className="text-[#e9edef] font-semibold">لا توجد محادثات بعد</p>
+                        <p className="text-xs text-[#8696a0] mt-1 leading-relaxed">
+                          أدخل رقم شخص مسجل في واتساب أكرم لبدء محادثة مشفرة.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setContactCheckError(null);
+                          setIsAddContactModalOpen(true);
+                        }}
                         className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#00a884] hover:bg-[#008f6f] text-white text-xs font-semibold transition-colors"
                       >
                         <Plus className="w-4 h-4" />
@@ -650,6 +681,11 @@ export const Sidebar: React.FC = () => {
         {/* SETTINGS / SECURITY TAB */}
         {activeTab === 'settings' && (
           <div className="p-4 space-y-5">
+            {/* Storage Usage Stats Section */}
+            <div className="p-4 rounded-xl bg-[#202c33] border border-[#222d34]">
+              <StorageUsageStats />
+            </div>
+
             {/* Akram's Interactive Profile Card */}
             <div className="p-4 rounded-xl bg-[#202c33] border border-[#222d34] space-y-3">
               <div className="flex items-center gap-3.5">
@@ -717,16 +753,22 @@ export const Sidebar: React.FC = () => {
                 </button>
               </div>
 
-              {/* SMS Verification & Session Row */}
+              {/* Cloud Registration & SMS Verification Row */}
               <div className="pt-2.5 border-t border-[#2a3942] flex items-center justify-between gap-2 text-xs">
                 <div className="min-w-0">
-                  <span className="text-[#8696a0] block">توثيق الهاتف (textbee.dev):</span>
-                  <span className={`font-medium truncate block ${isPhoneVerified ? 'text-[#00a884]' : 'text-amber-400'}`}>
-                    {isPhoneVerified ? `موثّق · ${verifiedPhone}` : 'غير موثّق بعد (وضع المعاينة)'}
+                  <span className="text-[#8696a0] block">حالة تسجيل الحساب (المسجلين فقط):</span>
+                  <span
+                    className={`font-medium truncate block ${
+                      isCloudRegistered && isPhoneVerified ? 'text-[#00a884]' : 'text-amber-400'
+                    }`}
+                  >
+                    {isCloudRegistered && isPhoneVerified
+                      ? `مسجل وموثّق · ${verifiedPhone}`
+                      : 'غير مسجل بعد (لا يسمح ببدء محادثات)'}
                   </span>
                 </div>
 
-                {isPhoneVerified ? (
+                {isCloudRegistered && isPhoneVerified ? (
                   <button
                     type="button"
                     onClick={() => void logoutAuth()}
@@ -742,7 +784,7 @@ export const Sidebar: React.FC = () => {
                     className="px-3 py-1.5 rounded-lg bg-[#00a884] hover:bg-[#008f6f] text-white font-semibold flex items-center gap-1.5 shrink-0 transition-colors"
                   >
                     <LogIn className="w-3.5 h-3.5" />
-                    <span>توثيق SMS</span>
+                    <span>تسجيل وتوثيق</span>
                   </button>
                 )}
               </div>
@@ -795,79 +837,6 @@ export const Sidebar: React.FC = () => {
                   {isFullscreen ? 'تصغير' : 'تكبير'}
                 </span>
               </button>
-
-              {/* PWA Install Button */}
-              {isInstallable && (
-                <button
-                  onClick={install}
-                  className="w-full py-2.5 px-3 bg-[#00a884] hover:bg-[#008f6f] text-white text-xs font-semibold rounded-lg transition-colors flex items-center justify-center gap-2 shadow-md active:scale-[0.98]"
-                >
-                  <Download className="w-4 h-4" />
-                  <span>تثبيت التطبيق على شاشة هاتفك الرئيسية</span>
-                </button>
-              )}
-
-              {isIOS && (
-                <button
-                  onClick={() => setShowIOSModal(true)}
-                  className="w-full py-2.5 px-3 bg-[#2a3942] hover:bg-[#32444f] text-[#e9edef] text-xs font-medium rounded-lg transition-colors flex items-center justify-center gap-2"
-                >
-                  <Download className="w-4 h-4 text-[#00a884]" />
-                  <span>كيفية تثبيت التطبيق بملء الشاشة على آيفون (iOS)</span>
-                </button>
-              )}
-
-              {isInstalled && (
-                <div className="flex items-center gap-2 text-xs text-[#00a884] p-2 bg-[#00a884]/10 rounded-lg">
-                  <Check className="w-4 h-4" />
-                  <span>التطبيق مثبت ويعمل كبرنامج مستقل بملء الشاشة.</span>
-                </div>
-              )}
-            </div>
-
-            {/* Android APK Package Download Card */}
-            <div className="p-4 rounded-xl bg-[#202c33] border border-[#00a884]/35 space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2 text-[#e9edef]">
-                  <Download className="w-4 h-4 text-[#00a884]" />
-                  <span className="text-xs font-bold">حزمة تثبيت أندرويد (APK)</span>
-                </div>
-                <span className="text-[10px] text-[#00a884] bg-[#00a884]/15 px-2 py-0.5 rounded-full font-mono">
-                  {apkInfo ? `${apkInfo.sizeMB} MB` : 'v1.0.0'}
-                </span>
-              </div>
-
-              <p className="text-[11px] text-[#8696a0] leading-relaxed">
-                حمّل ملف التثبيت الرسمي الموقّع لتشغيل واتساب أكرم كتطبيق أندرويد مستقل مع صلاحيات الكاميرا والميكروفون.
-              </p>
-
-              {apkInfo && (
-                <div className="p-2.5 rounded-lg bg-[#111b21] border border-[#222d34] text-[11px] space-y-1">
-                  <div className="flex justify-between text-[#8696a0]">
-                    <span>معرّف الحزمة:</span>
-                    <span className="text-[#e9edef] font-mono">{apkInfo.packageId || 'com.akram.whatsapp'}</span>
-                  </div>
-                  {apkInfo.sha256 && (
-                    <div className="flex justify-between text-[#8696a0]">
-                      <span>التحقق SHA-256:</span>
-                      <span className="text-[#00a884] font-mono">{apkInfo.sha256.slice(0, 14)}...</span>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              <a
-                href={buildApiUrl(apkInfo?.downloadUrl || '/api/download/apk')}
-                download={apkInfo?.fileName || 'akram-whatsapp.apk'}
-                className="w-full py-2.5 px-3 bg-[#00a884] hover:bg-[#008f6f] text-white text-xs font-semibold rounded-lg transition-colors flex items-center justify-center gap-2 shadow-md active:scale-[0.98]"
-              >
-                <Download className="w-4 h-4" />
-                <span>تنزيل ملف التثبيت APK {apkInfo ? `(${apkInfo.sizeMB} MB)` : ''}</span>
-              </a>
-
-              <p className="text-[10px] text-[#8696a0] leading-relaxed">
-                ملاحظة: بعد اكتمال التنزيل على هاتفك، افتح الملف واسمح بالتثبيت من هذا المصدر عند ظهور الطلب.
-              </p>
             </div>
 
             {/* Application Info */}
@@ -875,6 +844,10 @@ export const Sidebar: React.FC = () => {
               <div className="flex justify-between">
                 <span>اسم التطبيق:</span>
                 <span className="text-[#e9edef] font-medium">واتساب أكرم</span>
+              </div>
+              <div className="flex justify-between">
+                <span>الإصدار:</span>
+                <span className="text-[#00a884] font-mono">v1.1.0</span>
               </div>
               <div className="flex justify-between">
                 <span>وضع العرض:</span>
@@ -891,6 +864,7 @@ export const Sidebar: React.FC = () => {
                 <span className="text-[#e9edef]">WebRTC Peer Media Stream</span>
               </div>
             </div>
+
 
             {/* Reset Local Data Card */}
             <div className="p-4 rounded-xl bg-[#202c33] border border-rose-500/30 space-y-2.5">
@@ -948,87 +922,136 @@ export const Sidebar: React.FC = () => {
         </div>
       )}
 
-      {/* Add Contact Modal */}
+      {/* Add Verified Contact Modal */}
       {isAddContactModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="w-full max-w-sm bg-[#222e35] rounded-2xl p-5 border border-[#374248] shadow-2xl text-slate-100">
-            <h3 className="text-base font-bold text-[#e9edef] mb-4 flex items-center gap-2">
-              <Plus className="w-4 h-4 text-[#00a884]" />
-              إضافة جهة اتصال مشفرة جديدة
+            <h3 className="text-base font-bold text-[#e9edef] mb-2 flex items-center gap-2">
+              <UserCheck className="w-4 h-4 text-[#00a884]" />
+              بدء محادثة مع مستخدم مسجل
             </h3>
-            <form onSubmit={handleCreateContact} className="space-y-4">
-              <div>
-                <label className="text-xs text-[#8696a0] block mb-1">الاسم الكامل</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="أدخل اسم جهة الاتصال"
-                  value={newContactName}
-                  onChange={e => setNewContactName(e.target.value)}
-                  className="w-full bg-[#111b21] border border-[#374248] rounded-lg px-3 py-2 text-sm text-[#d1d7db] focus:outline-none focus:border-[#00a884]"
-                />
-              </div>
-
-              <div>
-                <label className="text-xs text-[#8696a0] block mb-1">رقم الهاتف</label>
-                <input
-                  type="tel"
-                  required
-                  placeholder="+966 50 000 0000"
-                  value={newContactPhone}
-                  onChange={e => setNewContactPhone(e.target.value)}
-                  className="w-full bg-[#111b21] border border-[#374248] rounded-lg px-3 py-2 text-sm text-[#d1d7db] focus:outline-none focus:border-[#00a884]"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setIsAddContactModalOpen(false)}
-                  className="px-4 py-2 text-xs text-[#8696a0] hover:text-[#d1d7db] transition-colors"
-                >
-                  إلغاء
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 bg-[#00a884] hover:bg-[#008f6f] text-white text-xs font-semibold rounded-lg transition-colors"
-                >
-                  إضافة وبدء المحادثة
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* iOS Safari Installation Guide Modal */}
-      {showIOSModal && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-sm bg-[#222e35] rounded-2xl p-6 border border-[#374248] shadow-2xl text-slate-100 text-center">
-            <div className="w-12 h-12 rounded-full bg-[#00a884]/20 text-[#00a884] flex items-center justify-center mx-auto mb-3">
-              <Download className="w-6 h-6" />
-            </div>
-            <h3 className="text-base font-bold text-[#e9edef] mb-2">
-              تثبيت واتساب أكرم على آيفون / آيباد
-            </h3>
-            <p className="text-xs text-[#8696a0] leading-relaxed mb-4">
-              لفتح التطبيق بملء الشاشة تماماً وإخفاء شريط المتصفح:
-              <br />
-              1. اضغط على زر <strong>المشاركة (Share)</strong> في أسفل متصفح Safari.
-              <br />
-              2. مرر للأسفل واضغط على <strong>«إضافة إلى الصفحة الرئيسية» (Add to Home Screen)</strong>.
-              <br />
-              3. افتح التطبيق من أيقونة الشاشة الرئيسية وسيعمل فوراً بملء الشاشة!
+            <p className="text-[11px] text-[#8696a0] leading-relaxed mb-4">
+              يتحقق التطبيق من أن الرقم مسجل وموثّق في واتساب أكرم قبل فتح أي دردشة.
             </p>
-            <button
-              onClick={() => setShowIOSModal(false)}
-              className="w-full py-2.5 bg-[#00a884] hover:bg-[#008f6f] text-white text-xs font-semibold rounded-xl transition-colors"
-            >
-              حسناً، فهمت
-            </button>
+
+            {!isCloudRegistered ? (
+              <div className="space-y-4">
+                <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 leading-relaxed flex items-start gap-2">
+                  <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                  <span>
+                    لا يمكنك بدء أي محادثة قبل تسجيل الدخول بحسابك وتوثيق رقم هاتفك في التطبيق.
+                  </span>
+                </div>
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsAddContactModalOpen(false)}
+                    className="px-4 py-2 text-xs text-[#8696a0] hover:text-[#d1d7db] transition-colors"
+                  >
+                    إلغاء
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsAddContactModalOpen(false);
+                      setIsAuthScreenOpen(true);
+                    }}
+                    className="px-4 py-2 bg-[#00a884] hover:bg-[#008f6f] text-white text-xs font-semibold rounded-lg transition-colors"
+                  >
+                    تسجيل وتوثيق الحساب الآن
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <form onSubmit={handleCreateContact} className="space-y-3.5">
+                {contactCheckError && (
+                  <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/35 text-xs text-rose-200 leading-relaxed">
+                    {contactCheckError}
+                  </div>
+                )}
+
+                <div>
+                  <label className="text-xs text-[#8696a0] block mb-1">الدولة / رمز الاتصال</label>
+                  <div className="relative">
+                    <select
+                      value={newContactDial}
+                      onChange={e => setNewContactDial(e.target.value)}
+                      className="w-full appearance-none bg-[#111b21] border border-[#374248] rounded-lg pr-3 pl-8 py-2 text-xs text-[#d1d7db] focus:outline-none focus:border-[#00a884]"
+                    >
+                      {COUNTRIES.map(c => (
+                        <option key={c.code} value={c.dial}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                    <ChevronDown className="w-3.5 h-3.5 text-[#8696a0] pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="text-xs text-[#8696a0] block mb-1">رقم الهاتف المسجل</label>
+                  <div className="flex items-center gap-2" dir="ltr">
+                    <span className="px-2.5 py-2 rounded-lg bg-[#111b21] border border-[#374248] text-xs font-mono text-[#00a884] shrink-0">
+                      {newContactDial}
+                    </span>
+                    <input
+                      type="tel"
+                      required
+                      placeholder="738766810"
+                      value={newContactPhone}
+                      onChange={e => {
+                        setNewContactPhone(e.target.value);
+                        if (contactCheckError) setContactCheckError(null);
+                      }}
+                      className="w-full bg-[#111b21] border border-[#374248] rounded-lg px-3 py-2 text-sm font-mono text-[#d1d7db] focus:outline-none focus:border-[#00a884]"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="text-xs text-[#8696a0] block mb-1">
+                    اسم مخصص (اختياري)
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={60}
+                    placeholder="اتركه فارغاً لجلب اسم المستخدم المسجل تلقائياً"
+                    value={newContactName}
+                    onChange={e => setNewContactName(e.target.value)}
+                    className="w-full bg-[#111b21] border border-[#374248] rounded-lg px-3 py-2 text-xs text-[#d1d7db] focus:outline-none focus:border-[#00a884]"
+                  />
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsAddContactModalOpen(false);
+                      setContactCheckError(null);
+                    }}
+                    className="px-4 py-2 text-xs text-[#8696a0] hover:text-[#d1d7db] transition-colors"
+                  >
+                    إلغاء
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isCheckingContact}
+                    className="px-4 py-2 bg-[#00a884] hover:bg-[#008f6f] disabled:opacity-60 text-white text-xs font-semibold rounded-lg transition-colors"
+                  >
+                    {isCheckingContact ? 'جاري التحقق من التسجيل...' : 'تحقق وبدء المحادثة'}
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
         </div>
       )}
+
+      {/* Storage & Service Worker Cache Statistics Modal */}
+      <StorageStatsModal
+        isOpen={isStorageModalOpen}
+        onClose={() => setIsStorageModalOpen(false)}
+      />
     </aside>
   );
 };

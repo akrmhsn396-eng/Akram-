@@ -1,0 +1,334 @@
+{
+  "entities": {
+    "UserProfileDoc": {
+      "title": "UserProfileDoc",
+      "description": "Private authenticated user profile with verified phone registration metadata.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 9,
+          "maxLength": 20,
+          "pattern": "^\\+[1-9]\\d{7,14}$"
+        },
+        "phoneHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "about": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 200
+        },
+        "safetyNumber": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 120
+        },
+        "phoneVerified": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "phone",
+        "phoneHash",
+        "displayName",
+        "about",
+        "safetyNumber",
+        "phoneVerified",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RegisteredPhoneDoc": {
+      "title": "RegisteredPhoneDoc",
+      "description": "Exact-lookup directory keyed by SHA-256 hash of normalized E.164 phone number without exposing raw PII.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "about": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 200
+        },
+        "safetyNumber": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 120
+        },
+        "registeredAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerUid",
+        "displayName",
+        "about",
+        "safetyNumber",
+        "registeredAt",
+        "updatedAt"
+      ]
+    },
+    "VerifiedContactDoc": {
+      "title": "VerifiedContactDoc",
+      "description": "Verified registered contact saved by a user after confirming target registration.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "contactUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "phoneHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 9,
+          "maxLength": 20,
+          "pattern": "^\\+[1-9]\\d{7,14}$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "about": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 200
+        },
+        "safetyNumber": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerUid",
+        "contactUid",
+        "phoneHash",
+        "phone",
+        "displayName",
+        "about",
+        "safetyNumber",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChatThreadDoc": {
+      "title": "ChatThreadDoc",
+      "description": "Direct conversation thread strictly between two registered and phone-verified users.",
+      "type": "object",
+      "properties": {
+        "participantA": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "participantB": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "participantAName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "participantBName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "lastMessageText": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 500
+        },
+        "lastSenderUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "participantA",
+        "participantB",
+        "participantAName",
+        "participantBName",
+        "lastMessageText",
+        "lastSenderUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChatMessageDoc": {
+      "title": "ChatMessageDoc",
+      "description": "Encrypted message inside a registered chat thread.",
+      "type": "object",
+      "properties": {
+        "senderUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "receiverUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "content": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 4000
+        },
+        "type": {
+          "type": "string",
+          "enum": ["text", "image", "audio", "system"],
+          "maxLength": 16
+        },
+        "ciphertext": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 8000
+        },
+        "iv": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128
+        },
+        "algorithm": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64
+        },
+        "audioDuration": {
+          "type": "number",
+          "description": "Duration in seconds for audio messages."
+        },
+        "isEncrypted": {
+          "type": "boolean"
+        },
+        "isDeleted": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "senderUid",
+        "receiverUid",
+        "content",
+        "type",
+        "isEncrypted",
+        "isDeleted",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfileDoc" },
+      "description": "Private owner-only user profile with phone verification flag."
+    },
+    "/registered_phones/{phoneHash}": {
+      "schema": { "$ref": "#/entities/RegisteredPhoneDoc" },
+      "description": "Exact-get lookup index keyed by SHA-256 phone hash; listing disabled."
+    },
+    "/users/{userId}/contacts/{contactUid}": {
+      "schema": { "$ref": "#/entities/VerifiedContactDoc" },
+      "description": "Owner contacts strictly validated against registered users."
+    },
+    "/chats/{chatId}": {
+      "schema": { "$ref": "#/entities/ChatThreadDoc" },
+      "description": "Direct conversation header between two registered users."
+    },
+    "/chats/{chatId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessageDoc" },
+      "description": "Messages inside a verified two-party chat."
+    }
+  }
+}

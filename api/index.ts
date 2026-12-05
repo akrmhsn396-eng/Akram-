@@ -5,20 +5,142 @@ import path from 'path';
 
 const ROOT_DIR = process.cwd();
 const DOWNLOADS_DIR = path.resolve(ROOT_DIR, 'downloads');
+const DATA_DIR = path.resolve(ROOT_DIR, '.data');
+const STORE_FILE = path.resolve(DATA_DIR, 'akram-store.json');
+const SECRET_FILE = path.resolve(DATA_DIR, 'session.secret');
 
 const TEXTBEE_SEND_URL = 'https://api.textbee.dev/api/v1/gateway/send-sms';
 const OTP_TTL_MS = 5 * 60 * 1000; // 5 minutes
 const OTP_RESEND_COOLDOWN_MS = 60 * 1000; // 60 seconds
 const OTP_MAX_ATTEMPTS = 5;
-const SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
-const SESSION_SECRET =
-  process.env.SESSION_SECRET?.trim() ||
-  (process.env.TEXTBEE_API_KEY?.trim()
-    ? crypto
-        .createHmac('sha256', process.env.TEXTBEE_API_KEY.trim())
-        .update('akram-whatsapp-session-key-v1')
-        .digest('hex')
-    : crypto.randomBytes(32).toString('hex'));
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+
+function resolveSessionSecret(): string {
+  const envSecret = process.env.SESSION_SECRET?.trim();
+  if (envSecret) return envSecret;
+
+  const textbeeKey = process.env.TEXTBEE_API_KEY?.trim();
+  if (textbeeKey) {
+    return crypto
+      .createHmac('sha256', textbeeKey)
+      .update('akram-whatsapp-session-key-v1')
+      .digest('hex');
+  }
+
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    if (fs.existsSync(SECRET_FILE)) {
+      const saved = fs.readFileSync(SECRET_FILE, 'utf8').trim();
+      if (saved.length >= 32) return saved;
+    }
+    const generated = crypto.randomBytes(32).toString('hex');
+    fs.writeFileSync(SECRET_FILE, generated, 'utf8');
+    return generated;
+  } catch {
+    return crypto
+      .createHmac('sha256', ROOT_DIR)
+      .update('akram-whatsapp-fallback-secret-v1')
+      .digest('hex');
+  }
+}
+
+const SESSION_SECRET = resolveSessionSecret();
+
+interface ServerUserRecord {
+  uid: string;
+  phone: string;
+  displayName: string;
+  about: string;
+  safetyNumber: string;
+  status: 'online' | 'offline';
+  createdAt: number;
+  updatedAt: number;
+}
+
+interface ServerContactRecord {
+  contactUid: string;
+  phone: string;
+  alias?: string;
+  chatId: string;
+  createdAt: number;
+}
+
+interface ServerMessageRecord {
+  id: string;
+  senderId: string;
+  receiverId: string;
+  content: string;
+  type: 'text' | 'image' | 'audio' | 'system';
+  mediaUrl?: string;
+  encryptedPayload?: {
+    ciphertext: string;
+    iv: string;
+    algorithm: string;
+  };
+  audioDuration?: number;
+  isEncrypted: boolean;
+  isDeleted: boolean;
+  timestamp: number;
+  status: 'sent' | 'delivered' | 'read';
+}
+
+interface ServerChatRecord {
+  chatId: string;
+  participantA: string;
+  participantB: string;
+  lastMessageText: string;
+  lastSenderUid: string;
+  updatedAt: number;
+  messages: ServerMessageRecord[];
+}
+
+interface AkramStore {
+  users: Record<string, ServerUserRecord>;
+  phoneIndex: Record<string, string>;
+  contacts: Record<string, ServerContactRecord[]>;
+  chats: Record<string, ServerChatRecord>;
+}
+
+function loadStore(): AkramStore {
+  try {
+    if (fs.existsSync(STORE_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(STORE_FILE, 'utf8')) as Partial<AkramStore>;
+      return {
+        users: parsed.users || {},
+        phoneIndex: parsed.phoneIndex || {},
+        contacts: parsed.contacts || {},
+        chats: parsed.chats || {},
+      };
+    }
+  } catch {
+    // ignore corrupted store
+  }
+  return { users: {}, phoneIndex: {}, contacts: {}, chats: {} };
+}
+
+const appStore: AkramStore = loadStore();
+
+function persistStore() {
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    fs.writeFileSync(STORE_FILE, JSON.stringify(appStore), 'utf8');
+  } catch {
+    // Read-only filesystem in serverless; keep in-memory store
+  }
+}
+
+function uidForPhone(phone: string): string {
+  const hash = crypto.createHash('sha256').update(phone).digest('hex');
+  return `u_${hash.slice(0, 20)}`;
+}
+
+function deterministicChatId(uidA: string, uidB: string): string {
+  return uidA < uidB ? `${uidA}_${uidB}` : `${uidB}_${uidA}`;
+}
 
 interface OtpRecord {
   cid: string;
@@ -198,7 +320,7 @@ export function createApiApp(): Express {
     if (origin && ALLOWED_NATIVE_ORIGINS.has(origin)) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
-      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, HEAD, OPTIONS');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, HEAD, OPTIONS');
       res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
     }
     if (req.method === 'OPTIONS') {
@@ -207,7 +329,7 @@ export function createApiApp(): Express {
     }
     next();
   });
-  app.use(express.json({ limit: '16kb' }));
+  app.use(express.json({ limit: '512kb' }));
 
   app.get('/api/health', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -244,16 +366,7 @@ export function createApiApp(): Express {
 
     const apiKey = process.env.TEXTBEE_API_KEY?.trim();
     const deviceId = process.env.TEXTBEE_DEVICE_ID?.trim();
-
-    if (!apiKey) {
-      res.status(503).json({
-        success: false,
-        configured: false,
-        message:
-          'خدمة إرسال SMS عبر textbee.dev غير مفعّلة بعد. أضف TEXTBEE_API_KEY في إعدادات الأسرار (Secrets) ثم أعد المحاولة.',
-      });
-      return;
-    }
+    const isTestMode = !apiKey;
 
     const existing = otpStore.get(normalizedPhone);
     const now = Date.now();
@@ -267,7 +380,7 @@ export function createApiApp(): Express {
       return;
     }
 
-    const code = crypto.randomInt(100000, 1000000).toString();
+    const code = isTestMode ? '123456' : crypto.randomInt(100000, 1000000).toString();
     const cid = crypto.randomUUID();
     const expiresAt = now + OTP_TTL_MS;
     const record: OtpRecord = {
@@ -279,6 +392,19 @@ export function createApiApp(): Express {
     };
     otpStore.set(normalizedPhone, record);
     const challengeToken = createChallengeToken(cid, normalizedPhone, code, expiresAt);
+
+    if (isTestMode) {
+      res.json({
+        success: true,
+        phone: normalizedPhone,
+        challengeToken,
+        testMode: true,
+        expiresInSeconds: OTP_TTL_MS / 1000,
+        resendCooldownSeconds: OTP_RESEND_COOLDOWN_MS / 1000,
+        message: 'وضع المحاكاة التجريبي مفعل (بوابة TextBee غير مكوّنة). استخدم الرمز التجريبي: 123456',
+      });
+      return;
+    }
 
     const smsBody: {
       recipients: string[];
@@ -515,6 +641,378 @@ export function createApiApp(): Express {
       return;
     }
     revokedTokens.set(payload.jti, payload.exp);
+    res.json({ success: true });
+  });
+
+  // Register or update authenticated phone user in verified directory
+  app.post('/api/users/register', (req, res) => {
+    const token = extractBearerToken(req);
+    const payload = token ? verifySessionToken(token) : null;
+    if (!payload) {
+      res.status(401).json({ success: false, message: 'جلسة التحقق غير صالحة أو منتهية.' });
+      return;
+    }
+
+    const phone = payload.sub;
+    const uid = uidForPhone(phone);
+    const now = Date.now();
+    const rawName = typeof req.body?.displayName === 'string' ? req.body.displayName.trim().slice(0, 60) : '';
+    const rawAbout = typeof req.body?.about === 'string' ? req.body.about.trim().slice(0, 200) : '';
+    const rawSafety =
+      typeof req.body?.safetyNumber === 'string' ? req.body.safetyNumber.trim().slice(0, 120) : '';
+
+    const existing = appStore.users[uid];
+    const user: ServerUserRecord = {
+      uid,
+      phone,
+      displayName: rawName || existing?.displayName || 'مستخدم واتساب أكرم',
+      about: rawAbout || existing?.about || 'أستخدم واتساب أكرم 🔒',
+      safetyNumber:
+        rawSafety ||
+        existing?.safetyNumber ||
+        '39481 02938 48192 84920 18293 84729 45920 18239 88301 92845 10293 84719',
+      status: existing?.status || 'online',
+      createdAt: existing?.createdAt || now,
+      updatedAt: now,
+    };
+
+    appStore.users[uid] = user;
+    appStore.phoneIndex[phone] = uid;
+    if (!appStore.contacts[uid]) {
+      appStore.contacts[uid] = [];
+    }
+    persistStore();
+
+    res.json({ success: true, user });
+  });
+
+  // Update current authenticated user profile
+  app.patch('/api/users/me', (req, res) => {
+    const token = extractBearerToken(req);
+    const payload = token ? verifySessionToken(token) : null;
+    if (!payload) {
+      res.status(401).json({ success: false, message: 'غير مصرح.' });
+      return;
+    }
+
+    const uid = uidForPhone(payload.sub);
+    const existing = appStore.users[uid];
+    if (!existing) {
+      res.status(404).json({ success: false, message: 'الحساب غير مسجل.' });
+      return;
+    }
+
+    if (typeof req.body?.displayName === 'string' && req.body.displayName.trim()) {
+      existing.displayName = req.body.displayName.trim().slice(0, 60);
+    }
+    if (typeof req.body?.about === 'string') {
+      existing.about = req.body.about.trim().slice(0, 200);
+    }
+    if (req.body?.status === 'online' || req.body?.status === 'offline') {
+      existing.status = req.body.status;
+    }
+    if (typeof req.body?.safetyNumber === 'string' && req.body.safetyNumber.trim().length >= 10) {
+      existing.safetyNumber = req.body.safetyNumber.trim().slice(0, 120);
+    }
+    existing.updatedAt = Date.now();
+    appStore.users[uid] = existing;
+    persistStore();
+
+    res.json({ success: true, user: existing });
+  });
+
+  // Verify target phone registration and create/open verified chat
+  app.post('/api/contacts/add', (req, res) => {
+    const token = extractBearerToken(req);
+    const payload = token ? verifySessionToken(token) : null;
+    if (!payload) {
+      res.status(401).json({ success: false, message: 'يجب تسجيل الدخول أولاً.' });
+      return;
+    }
+
+    const myUid = uidForPhone(payload.sub);
+    if (!appStore.users[myUid]) {
+      res.status(403).json({ success: false, message: 'حسابك غير مكتمل التسجيل.' });
+      return;
+    }
+
+    const normalizedTarget = normalizeE164Phone(req.body?.phone);
+    if (!normalizedTarget) {
+      res.status(400).json({
+        success: false,
+        message: 'يرجى إدخال رقم هاتف دولي صحيح يبدأ برمز الدولة.',
+      });
+      return;
+    }
+
+    if (normalizedTarget === payload.sub) {
+      res.status(400).json({
+        success: false,
+        message: 'لا يمكنك بدء محادثة مع رقم هاتفك الشخصي.',
+      });
+      return;
+    }
+
+    const targetUid = appStore.phoneIndex[normalizedTarget];
+    const targetUser = targetUid ? appStore.users[targetUid] : undefined;
+    if (!targetUser) {
+      res.status(404).json({
+        success: false,
+        message: `لا يمكن بدء الدردشة: الرقم ${normalizedTarget} غير مسجل في واتساب أكرم. يجب على الشخص التسجيل وتوثيق رقمه في التطبيق أولاً.`,
+      });
+      return;
+    }
+
+    const chatId = deterministicChatId(myUid, targetUser.uid);
+    const [participantA, participantB] =
+      myUid < targetUser.uid ? [myUid, targetUser.uid] : [targetUser.uid, myUid];
+
+    const now = Date.now();
+    if (!appStore.chats[chatId]) {
+      appStore.chats[chatId] = {
+        chatId,
+        participantA,
+        participantB,
+        lastMessageText: 'الرسائل مشفرة تماماً بين الطرفين 🔒',
+        lastSenderUid: myUid,
+        updatedAt: now,
+        messages: [],
+      };
+    }
+
+    const alias =
+      typeof req.body?.alias === 'string' && req.body.alias.trim()
+        ? req.body.alias.trim().slice(0, 60)
+        : undefined;
+
+    const myContacts = appStore.contacts[myUid] || [];
+    const existingEntry = myContacts.find(c => c.contactUid === targetUser.uid);
+    if (existingEntry) {
+      if (alias) existingEntry.alias = alias;
+    } else {
+      myContacts.push({
+        contactUid: targetUser.uid,
+        phone: targetUser.phone,
+        alias,
+        chatId,
+        createdAt: now,
+      });
+      appStore.contacts[myUid] = myContacts;
+    }
+
+    persistStore();
+
+    res.json({
+      success: true,
+      chatId,
+      contact: {
+        uid: targetUser.uid,
+        phone: targetUser.phone,
+        displayName: alias || targetUser.displayName,
+        about: targetUser.about,
+        safetyNumber: targetUser.safetyNumber,
+        isOnline: targetUser.status === 'online',
+      },
+    });
+  });
+
+  // Delete contact from current user's list
+  app.delete('/api/contacts/:contactUid', (req, res) => {
+    const token = extractBearerToken(req);
+    const payload = token ? verifySessionToken(token) : null;
+    if (!payload) {
+      res.status(401).json({ success: false });
+      return;
+    }
+
+    const myUid = uidForPhone(payload.sub);
+    const targetUid = String(req.params.contactUid || '');
+    appStore.contacts[myUid] = (appStore.contacts[myUid] || []).filter(
+      c => c.contactUid !== targetUid
+    );
+    persistStore();
+    res.json({ success: true });
+  });
+
+  // Sync user's verified contacts, active threads, and messages
+  app.get('/api/chats/sync', (req, res) => {
+    const token = extractBearerToken(req);
+    const payload = token ? verifySessionToken(token) : null;
+    if (!payload) {
+      res.status(401).json({ success: false });
+      return;
+    }
+
+    const myUid = uidForPhone(payload.sub);
+    let me = appStore.users[myUid];
+    if (!me) {
+      const now = Date.now();
+      me = {
+        uid: myUid,
+        phone: payload.sub,
+        displayName: 'مستخدم واتساب أكرم',
+        about: 'أستخدم واتساب أكرم 🔒',
+        safetyNumber: '39481 02938 48192 84920 18293 84729 45920 18239 88301 92845 10293 84719',
+        status: 'online',
+        createdAt: now,
+        updatedAt: now,
+      };
+      appStore.users[myUid] = me;
+      appStore.phoneIndex[payload.sub] = myUid;
+      persistStore();
+    }
+
+    const saved = appStore.contacts[myUid] || [];
+    const byUid = new Map<
+      string,
+      {
+        uid: string;
+        chatId: string;
+        displayName: string;
+        phone: string;
+        about: string;
+        safetyNumber: string;
+        isOnline: boolean;
+      }
+    >();
+
+    for (const entry of saved) {
+      const target = appStore.users[entry.contactUid];
+      if (!target) continue;
+      byUid.set(target.uid, {
+        uid: target.uid,
+        chatId: entry.chatId,
+        displayName: entry.alias || target.displayName,
+        phone: target.phone,
+        about: target.about,
+        safetyNumber: target.safetyNumber,
+        isOnline: target.status === 'online',
+      });
+    }
+
+    const messagesByContact: Record<string, ServerMessageRecord[]> = {};
+    for (const chat of Object.values(appStore.chats)) {
+      if (chat.participantA !== myUid && chat.participantB !== myUid) continue;
+      const otherUid = chat.participantA === myUid ? chat.participantB : chat.participantA;
+      const otherUser = appStore.users[otherUid];
+      if (!otherUser) continue;
+
+      if (!byUid.has(otherUid)) {
+        byUid.set(otherUid, {
+          uid: otherUser.uid,
+          chatId: chat.chatId,
+          displayName: otherUser.displayName,
+          phone: otherUser.phone,
+          about: otherUser.about,
+          safetyNumber: otherUser.safetyNumber,
+          isOnline: otherUser.status === 'online',
+        });
+      }
+
+      messagesByContact[otherUid] = chat.messages;
+    }
+
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      success: true,
+      user: me,
+      contacts: Array.from(byUid.values()),
+      messagesByContact,
+    });
+  });
+
+  // Send a message inside a verified chat
+  app.post('/api/chats/:chatId/messages', (req, res) => {
+    const token = extractBearerToken(req);
+    const payload = token ? verifySessionToken(token) : null;
+    if (!payload) {
+      res.status(401).json({ success: false, message: 'غير مصرح.' });
+      return;
+    }
+
+    const myUid = uidForPhone(payload.sub);
+    const chatId = String(req.params.chatId || '');
+    const chat = appStore.chats[chatId];
+    if (!chat || (chat.participantA !== myUid && chat.participantB !== myUid)) {
+      res.status(404).json({ success: false, message: 'المحادثة غير موجودة.' });
+      return;
+    }
+
+    const receiverUid = chat.participantA === myUid ? chat.participantB : chat.participantA;
+    const rawContent = typeof req.body?.content === 'string' ? req.body.content.slice(0, 4000) : '';
+    const msgType = ['text', 'image', 'audio', 'system'].includes(req.body?.type)
+      ? (req.body.type as ServerMessageRecord['type'])
+      : 'text';
+    const msgId =
+      typeof req.body?.id === 'string' && req.body.id.trim()
+        ? req.body.id.trim().slice(0, 80)
+        : `msg_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+
+    const message: ServerMessageRecord = {
+      id: msgId,
+      senderId: myUid,
+      receiverId: receiverUid,
+      content: rawContent,
+      type: msgType,
+      mediaUrl: typeof req.body?.mediaUrl === 'string' ? req.body.mediaUrl.slice(0, 350000) : undefined,
+      encryptedPayload:
+        req.body?.encryptedPayload &&
+        typeof req.body.encryptedPayload.ciphertext === 'string' &&
+        typeof req.body.encryptedPayload.iv === 'string'
+          ? {
+              ciphertext: req.body.encryptedPayload.ciphertext.slice(0, 8000),
+              iv: req.body.encryptedPayload.iv.slice(0, 128),
+              algorithm: String(req.body.encryptedPayload.algorithm || 'AES-GCM-256').slice(0, 64),
+            }
+          : undefined,
+      audioDuration: typeof req.body?.audioDuration === 'number' ? req.body.audioDuration : undefined,
+      isEncrypted: true,
+      isDeleted: false,
+      timestamp: Date.now(),
+      status: 'delivered',
+    };
+
+    chat.messages.push(message);
+    if (chat.messages.length > 300) {
+      chat.messages = chat.messages.slice(-300);
+    }
+    chat.lastMessageText = rawContent.slice(0, 500);
+    chat.lastSenderUid = myUid;
+    chat.updatedAt = message.timestamp;
+    persistStore();
+
+    res.json({ success: true, message });
+  });
+
+  // Delete message for everyone
+  app.patch('/api/chats/:chatId/messages/:messageId/delete', (req, res) => {
+    const token = extractBearerToken(req);
+    const payload = token ? verifySessionToken(token) : null;
+    if (!payload) {
+      res.status(401).json({ success: false });
+      return;
+    }
+
+    const myUid = uidForPhone(payload.sub);
+    const chatId = String(req.params.chatId || '');
+    const messageId = String(req.params.messageId || '');
+    const chat = appStore.chats[chatId];
+    if (!chat || (chat.participantA !== myUid && chat.participantB !== myUid)) {
+      res.status(404).json({ success: false });
+      return;
+    }
+
+    const target = chat.messages.find(m => m.id === messageId);
+    if (!target || target.senderId !== myUid) {
+      res.status(403).json({ success: false });
+      return;
+    }
+
+    target.isDeleted = true;
+    target.content = 'تم حذف هذه الرسالة';
+    target.mediaUrl = undefined;
+    persistStore();
+
     res.json({ success: true });
   });
 
