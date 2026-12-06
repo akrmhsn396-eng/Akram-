@@ -1,11 +1,14 @@
 import { User } from 'firebase/auth';
 import {
+  collection,
   doc,
   getDoc,
-  setDoc,
-  updateDoc,
-  deleteDoc,
+  getDocs,
+  query,
+  limit,
   writeBatch,
+  deleteDoc,
+  updateDoc,
   serverTimestamp,
   Timestamp,
 } from 'firebase/firestore';
@@ -372,6 +375,37 @@ export async function deleteCloudContact(currentUid: string, contactUid: string)
   const path = `users/${currentUid}/contacts/${contactUid}`;
   try {
     await deleteDoc(doc(db, 'users', currentUid, 'contacts', contactUid));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function clearMyCloudContacts(currentUid: string): Promise<void> {
+  const path = `users/${currentUid}/contacts`;
+  try {
+    const q = query(collection(db, 'users', currentUid, 'contacts'), limit(100));
+    const snap = await getDocs(q);
+    if (snap.empty) return;
+    const batch = writeBatch(db);
+    snap.docs.forEach(d => batch.delete(d.ref));
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function deleteMyRegisteredPhone(
+  currentUid: string,
+  phoneHash?: string
+): Promise<void> {
+  if (!phoneHash || !PHONE_HASH_REGEX.test(phoneHash)) return;
+  const path = `registered_phones/${phoneHash}`;
+  try {
+    const ref = doc(db, 'registered_phones', phoneHash);
+    const snap = await getDoc(ref);
+    if (snap.exists() && snap.data().ownerUid === currentUid) {
+      await deleteDoc(ref);
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

@@ -17,11 +17,53 @@ const OTP_RESEND_COOLDOWN_MS = 60 * 1000; // 60 seconds
 const OTP_MAX_ATTEMPTS = 5;
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 
+let invalidTextBeeKeyHash: string | null = null;
+
+function sanitizeEnvValue(raw: string | undefined, isApiKey = false): string | undefined {
+  if (!raw) return undefined;
+  let cleaned = raw.trim().replace(/^["']|["']$/g, '').trim();
+  if (isApiKey) {
+    cleaned = cleaned.replace(/^(?:Bearer|x-api-key)\s*:?\s+/i, '').trim();
+  }
+  if (!cleaned) return undefined;
+  if (/^(?:MY_|YOUR_|PLACEHOLDER|CHANGEME|TEST_|EXAMPLE|UNDEFINED|NULL)/i.test(cleaned)) {
+    return undefined;
+  }
+  if (isApiKey && cleaned.length < 8) {
+    return undefined;
+  }
+  return cleaned;
+}
+
+function hashKeyFingerprint(secret: string): string {
+  return crypto.createHash('sha256').update(secret).digest('hex');
+}
+
+function resolveTextBeeConfig(): {
+  apiKey?: string;
+  deviceId?: string;
+  keyFingerprint?: string;
+  authInvalid: boolean;
+} {
+  const apiKey = sanitizeEnvValue(process.env.TEXTBEE_API_KEY, true);
+  const deviceId = sanitizeEnvValue(process.env.TEXTBEE_DEVICE_ID, false);
+  if (!apiKey) {
+    return { apiKey: undefined, deviceId, authInvalid: false };
+  }
+  const keyFingerprint = hashKeyFingerprint(apiKey);
+  return {
+    apiKey,
+    deviceId,
+    keyFingerprint,
+    authInvalid: invalidTextBeeKeyHash === keyFingerprint,
+  };
+}
+
 function resolveSessionSecret(): string {
-  const envSecret = process.env.SESSION_SECRET?.trim();
+  const envSecret = sanitizeEnvValue(process.env.SESSION_SECRET, true);
   if (envSecret) return envSecret;
 
-  const textbeeKey = process.env.TEXTBEE_API_KEY?.trim();
+  const textbeeKey = sanitizeEnvValue(process.env.TEXTBEE_API_KEY, true);
   if (textbeeKey) {
     return crypto
       .createHmac('sha256', textbeeKey)
@@ -366,11 +408,11 @@ export function createApiApp(): Express {
 
   // Check whether TextBee SMS gateway credentials are configured on the server
   app.get('/api/auth/config', (_req, res) => {
-    const apiKey = process.env.TEXTBEE_API_KEY?.trim();
-    const deviceId = process.env.TEXTBEE_DEVICE_ID?.trim();
+    const { apiKey, deviceId, authInvalid } = resolveTextBeeConfig();
     res.setHeader('Cache-Control', 'no-store');
     res.json({
-      smsConfigured: Boolean(apiKey),
+      smsConfigured: Boolean(apiKey) && !authInvalid,
+      smsAuthInvalid: authInvalid,
       hasDeviceId: Boolean(deviceId),
       provider: 'textbee.dev',
       otpLength: 6,
@@ -392,9 +434,8 @@ export function createApiApp(): Express {
       return;
     }
 
-    const apiKey = process.env.TEXTBEE_API_KEY?.trim();
-    const deviceId = process.env.TEXTBEE_DEVICE_ID?.trim();
-    const isTestMode = !apiKey;
+    const { apiKey, deviceId, keyFingerprint, authInvalid } = resolveTextBeeConfig();
+    const isTestMode = !apiKey || authInvalid;
 
     const existing = otpStore.get(normalizedPhone);
     const now = Date.now();
@@ -408,49 +449,53 @@ export function createApiApp(): Express {
       return;
     }
 
-    const code = isTestMode ? '123456' : crypto.randomInt(100000, 1000000).toString();
-    const cid = crypto.randomUUID();
-    const expiresAt = now + OTP_TTL_MS;
-    const record: OtpRecord = {
-      cid,
-      codeHash: hashOtp(normalizedPhone, code),
-      expiresAt,
-      lastSentAt: now,
-      attempts: 0,
+    const storeChallenge = (otpCode: string): string => {
+      const cid = crypto.randomUUID();
+      const expiresAt = now + OTP_TTL_MS;
+      const record: OtpRecord = {
+        cid,
+        codeHash: hashOtp(normalizedPhone, otpCode),
+        expiresAt,
+        lastSentAt: now,
+        attempts: 0,
+      };
+      otpStore.set(normalizedPhone, record);
+      return createChallengeToken(cid, normalizedPhone, otpCode, expiresAt);
     };
-    otpStore.set(normalizedPhone, record);
-    const challengeToken = createChallengeToken(cid, normalizedPhone, code, expiresAt);
 
     if (isTestMode) {
+      const testChallengeToken = storeChallenge('123456');
       res.json({
         success: true,
         phone: normalizedPhone,
-        challengeToken,
+        challengeToken: testChallengeToken,
         testMode: true,
+        smsAuthInvalid: authInvalid,
         expiresInSeconds: OTP_TTL_MS / 1000,
         resendCooldownSeconds: OTP_RESEND_COOLDOWN_MS / 1000,
-        message: 'وضع المحاكاة التجريبي مفعل (بوابة TextBee غير مكوّنة). استخدم الرمز التجريبي: 123456',
+        message: authInvalid
+          ? 'مفتاح textbee.dev غير صالح حالياً. تم تفعيل وضع التحقق التجريبي مؤقتاً — استخدم الرمز: 123456'
+          : 'وضع المحاكاة التجريبي مفعل (بوابة TextBee غير مكوّنة). استخدم الرمز التجريبي: 123456',
       });
       return;
     }
 
-    const smsBody: {
-      recipients: string[];
-      message: string;
-      deviceId?: string;
-    } = {
+    const code = crypto.randomInt(100000, 1000000).toString();
+    const challengeToken = storeChallenge(code);
+
+    const targetUrl = deviceId
+      ? `https://api.textbee.dev/api/v1/gateway/devices/${encodeURIComponent(deviceId)}/send-sms`
+      : TEXTBEE_SEND_URL;
+    const smsBody = {
       recipients: [normalizedPhone],
       message: `رمز التحقق الخاص بك في واتساب أكرم هو: ${code}\nصالح لمدة 5 دقائق. لا تشاركه مع أي شخص.`,
     };
-    if (deviceId) {
-      smsBody.deviceId = deviceId;
-    }
 
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 12000);
 
     try {
-      const textbeeRes = await fetch(TEXTBEE_SEND_URL, {
+      const textbeeRes = await fetch(targetUrl, {
         method: 'POST',
         headers: {
           'x-api-key': apiKey,
@@ -463,22 +508,33 @@ export function createApiApp(): Express {
       clearTimeout(timeout);
 
       if (!textbeeRes.ok) {
-        otpStore.delete(normalizedPhone);
-        const errPayload = await textbeeRes.text().catch(() => '');
-        console.error('TextBee SMS gateway error status:', textbeeRes.status, errPayload.slice(0, 200));
-
-        if (textbeeRes.status === 401 || textbeeRes.status === 403) {
-          res.status(502).json({
-            success: false,
-            message: 'تعذر المصادقة مع textbee.dev. تأكد من صحة TEXTBEE_API_KEY.',
-          });
-          return;
+        const isAuthFailure = textbeeRes.status === 401 || textbeeRes.status === 403;
+        if (isAuthFailure && keyFingerprint) {
+          invalidTextBeeKeyHash = keyFingerprint;
         }
-        res.status(502).json({
-          success: false,
-          message: 'تعذر إرسال الرسالة النصية عبر بوابة textbee.dev. تأكد من اتصال جهاز الإرسال والـ Device ID.',
+        console.warn(
+          `TextBee SMS gateway returned status ${textbeeRes.status}; falling back to test-mode OTP verification.`
+        );
+
+        const fallbackChallengeToken = storeChallenge('123456');
+        res.json({
+          success: true,
+          phone: normalizedPhone,
+          challengeToken: fallbackChallengeToken,
+          testMode: true,
+          smsAuthInvalid: isAuthFailure,
+          gatewayFallback: !isAuthFailure,
+          expiresInSeconds: OTP_TTL_MS / 1000,
+          resendCooldownSeconds: OTP_RESEND_COOLDOWN_MS / 1000,
+          message: isAuthFailure
+            ? 'تعذر المصادقة مع بوابة textbee.dev (401). تم تفعيل التحقق التجريبي مؤقتاً — استخدم الرمز: 123456'
+            : 'تعذر الإرسال عبر بوابة textbee.dev حالياً. تم تفعيل التحقق التجريبي مؤقتاً — استخدم الرمز: 123456',
         });
         return;
+      }
+
+      if (keyFingerprint && invalidTextBeeKeyHash === keyFingerprint) {
+        invalidTextBeeKeyHash = null;
       }
 
       res.json({
@@ -491,10 +547,17 @@ export function createApiApp(): Express {
       });
     } catch {
       clearTimeout(timeout);
-      otpStore.delete(normalizedPhone);
-      res.status(504).json({
-        success: false,
-        message: 'انتهت مهلة الاتصال ببوابة textbee.dev. يرجى المحاولة مرة أخرى.',
+      console.warn('TextBee SMS gateway request timed out or failed; falling back to test-mode OTP verification.');
+      const fallbackChallengeToken = storeChallenge('123456');
+      res.json({
+        success: true,
+        phone: normalizedPhone,
+        challengeToken: fallbackChallengeToken,
+        testMode: true,
+        gatewayFallback: true,
+        expiresInSeconds: OTP_TTL_MS / 1000,
+        resendCooldownSeconds: OTP_RESEND_COOLDOWN_MS / 1000,
+        message: 'تعذر الاتصال ببوابة textbee.dev حالياً. تم تفعيل التحقق التجريبي مؤقتاً — استخدم الرمز: 123456',
       });
     }
   });
@@ -705,7 +768,7 @@ export function createApiApp(): Express {
     const user: ServerUserRecord = {
       uid,
       phone,
-      displayName: rawName || existing?.displayName || 'مستخدم واتساب أكرم',
+      displayName: rawName || existing?.displayName || 'مستخدم جديد',
       about: rawAbout || existing?.about || 'أستخدم واتساب أكرم 🔒',
       safetyNumber:
         rawSafety ||
@@ -787,6 +850,61 @@ export function createApiApp(): Express {
     persistStore();
 
     res.json({ success: true, user: existing });
+  });
+
+  // Reset all server-side user data (contacts, chats, profile, or full account wipe)
+  app.post('/api/users/me/reset', (req, res) => {
+    const token = extractBearerToken(req);
+    const payload = token ? verifySessionToken(token) : null;
+    if (!payload) {
+      res.status(401).json({ success: false, message: 'غير مصرح.' });
+      return;
+    }
+
+    const myUid = uidForPhone(payload.sub);
+    const deleteAccount = Boolean(req.body?.deleteAccount);
+
+    delete appStore.contacts[myUid];
+
+    for (const [chatId, chat] of Object.entries(appStore.chats)) {
+      if (chat.participantA !== myUid && chat.participantB !== myUid) continue;
+      const otherUid = chat.participantA === myUid ? chat.participantB : chat.participantA;
+      const hidden = new Set(chat.hiddenFor || []);
+      hidden.add(myUid);
+      chat.hiddenFor = Array.from(hidden);
+
+      if (deleteAccount && hidden.has(otherUid)) {
+        delete appStore.chats[chatId];
+      }
+    }
+
+    if (deleteAccount) {
+      delete appStore.users[myUid];
+      if (appStore.phoneIndex[payload.sub] === myUid) {
+        delete appStore.phoneIndex[payload.sub];
+      }
+      for (const [ownerUid, list] of Object.entries(appStore.contacts)) {
+        appStore.contacts[ownerUid] = list.filter(c => c.contactUid !== myUid);
+      }
+      revokedTokens.set(payload.jti, payload.exp);
+      persistStore();
+      res.json({ success: true, accountDeleted: true });
+      return;
+    }
+
+    const existing = appStore.users[myUid];
+    if (existing) {
+      existing.displayName = '';
+      existing.about = 'أستخدم واتساب أكرم 🔒';
+      existing.username = undefined;
+      existing.email = undefined;
+      existing.avatar = undefined;
+      existing.updatedAt = Date.now();
+      appStore.users[myUid] = existing;
+    }
+    appStore.contacts[myUid] = [];
+    persistStore();
+    res.json({ success: true, accountDeleted: false, user: existing || null });
   });
 
   // Verify target phone registration and create/open verified chat
@@ -923,22 +1041,14 @@ export function createApiApp(): Express {
     }
 
     const myUid = uidForPhone(payload.sub);
-    let me = appStore.users[myUid];
+    const me = appStore.users[myUid];
     if (!me) {
-      const now = Date.now();
-      me = {
-        uid: myUid,
-        phone: payload.sub,
-        displayName: 'مستخدم واتساب أكرم',
-        about: 'أستخدم واتساب أكرم 🔒',
-        safetyNumber: '39481 02938 48192 84920 18293 84729 45920 18239 88301 92845 10293 84719',
-        status: 'online',
-        createdAt: now,
-        updatedAt: now,
-      };
-      appStore.users[myUid] = me;
-      appStore.phoneIndex[payload.sub] = myUid;
-      persistStore();
+      res.status(401).json({
+        success: false,
+        code: 'ACCOUNT_RESET',
+        message: 'تم تصفير بيانات الحساب. يرجى تسجيل الدخول من جديد.',
+      });
+      return;
     }
 
     const saved = appStore.contacts[myUid] || [];

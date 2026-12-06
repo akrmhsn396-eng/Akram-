@@ -62,10 +62,18 @@ export const PhoneAuthScreen: React.FC = () => {
     logoutAuth,
   } = useChat();
 
+  const DEFAULT_LEGACY_NAME = 'مستخدم واتساب أكرم';
+  const cleanUserDisplayName = (raw?: string | null) => {
+    const trimmed = (raw || '').trim();
+    return trimmed && trimmed !== DEFAULT_LEGACY_NAME ? trimmed : '';
+  };
+
   const [step, setStep] = useState<'phone' | 'otp'>('phone');
   const [dialCode, setDialCode] = useState('+967');
   const [localNumber, setLocalNumber] = useState('');
-  const [displayName, setDisplayName] = useState(userProfile.name || 'مستخدم واتساب أكرم');
+  const [displayName, setDisplayName] = useState(() =>
+    isCloudRegistered ? cleanUserDisplayName(userProfile.name) : ''
+  );
   const [formattedPhone, setFormattedPhone] = useState('');
 
   const [otpDigits, setOtpDigits] = useState<string[]>(['', '', '', '', '', '']);
@@ -78,6 +86,7 @@ export const PhoneAuthScreen: React.FC = () => {
   const [isCheckingServer, setIsCheckingServer] = useState(false);
 
   const [smsConfigured, setSmsConfigured] = useState<boolean | null>(null);
+  const [smsAuthInvalid, setSmsAuthInvalid] = useState(false);
   const [serverReachable, setServerReachable] = useState<boolean | null>(null);
   const [challengeToken, setChallengeToken] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -85,16 +94,21 @@ export const PhoneAuthScreen: React.FC = () => {
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [cooldownSeconds, setCooldownSeconds] = useState(0);
 
-  // Sync display name when opening auth screen or when user logged in via Google
+  // Keep display name blank for new registrations; prefill only when an already-registered user changes phone
   useEffect(() => {
-    if (isAuthScreenOpen && userProfile.name) {
-      setDisplayName(userProfile.name);
+    if (!isAuthScreenOpen) return;
+    if (isCloudRegistered) {
+      setDisplayName(cleanUserDisplayName(userProfile.name));
+    } else {
+      setDisplayName(cleanUserDisplayName(firebaseUser?.displayName));
     }
-  }, [isAuthScreenOpen, userProfile.name]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAuthScreenOpen, isCloudRegistered]);
 
   useEffect(() => {
-    if (firebaseUser?.displayName && (!displayName || displayName === 'مستخدم واتساب أكرم')) {
-      setDisplayName(firebaseUser.displayName);
+    const fbName = cleanUserDisplayName(firebaseUser?.displayName);
+    if (fbName && !displayName.trim()) {
+      setDisplayName(fbName);
     }
   }, [firebaseUser, displayName]);
 
@@ -119,15 +133,18 @@ export const PhoneAuthScreen: React.FC = () => {
         if (data) {
           setServerReachable(true);
           setSmsConfigured(Boolean(data.smsConfigured));
+          setSmsAuthInvalid(Boolean(data.smsAuthInvalid));
         } else {
           setServerReachable(false);
           setSmsConfigured(false);
+          setSmsAuthInvalid(false);
         }
       })
       .catch(() => {
         if (active) {
           setServerReachable(false);
           setSmsConfigured(false);
+          setSmsAuthInvalid(false);
         }
       });
     return () => {
@@ -197,11 +214,14 @@ export const PhoneAuthScreen: React.FC = () => {
       }
       setServerReachable(true);
       setSmsConfigured(Boolean(data.smsConfigured));
+      setSmsAuthInvalid(Boolean(data.smsAuthInvalid));
       setIsServerConfigOpen(false);
       setStatusMsg(
         data.smsConfigured
           ? 'تم ربط التطبيق بالخادم وتفعيل بوابة SMS بنجاح!'
-          : 'تم الاتصال بالخادم، أضف TEXTBEE_API_KEY في متغيرات البيئة على الخادم لتفعيل SMS.'
+          : data.smsAuthInvalid
+            ? 'تم الاتصال بالخادم، لكن مفتاح TEXTBEE_API_KEY غير صالح. يمكنك المتابعة بالرمز التجريبي 123456.'
+            : 'تم الاتصال بالخادم، أضف TEXTBEE_API_KEY في متغيرات البيئة على الخادم لتفعيل SMS.'
       );
     } catch {
       setServerReachable(false);
@@ -222,9 +242,15 @@ export const PhoneAuthScreen: React.FC = () => {
       return;
     }
 
+    const cleanedName = displayName.trim();
+    if (!cleanedName) {
+      setErrorMsg('يرجى كتابة الاسم الذي تريد ظهوره في المحادثات.');
+      return;
+    }
+
     const targetPhone = step === 'otp' && formattedPhone ? formattedPhone : buildE164Phone();
     if (!/^\+[1-9]\d{7,14}$/.test(targetPhone)) {
-      setErrorMsg('يرجى إدخال رقم هاتف دولي صحيح (مثال: 738766810 مع رمز الدولة).');
+      setErrorMsg('يرجى إدخال رقم هاتف دولي صحيح بدون أصفار بادئة مع رمز الدولة.');
       return;
     }
 
@@ -260,6 +286,14 @@ export const PhoneAuthScreen: React.FC = () => {
           otpInputRefs.current[0]?.focus();
         }, 80);
         return;
+      }
+
+      if (data.smsAuthInvalid) {
+        setSmsAuthInvalid(true);
+        setSmsConfigured(false);
+      } else if (!data.testMode) {
+        setSmsAuthInvalid(false);
+        setSmsConfigured(true);
       }
 
       setFormattedPhone(data.phone || targetPhone);
@@ -540,10 +574,21 @@ export const PhoneAuthScreen: React.FC = () => {
               <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
               <div>
                 <span className="font-semibold block text-amber-300 mb-0.5">
-                  وضع التحقق التجريبي مفعل حالياً
+                  {smsAuthInvalid
+                    ? 'مفتاح textbee.dev غير صالح — الوضع التجريبي مفعل'
+                    : 'وضع التحقق التجريبي مفعل حالياً'}
                 </span>
-                يمكنك المتابعة وإدخال الرمز <code className="font-mono text-amber-100">123456</code>، أو إضافة <code className="font-mono text-amber-100">TEXTBEE_API_KEY</code> و{' '}
-                <code className="font-mono text-amber-100">TEXTBEE_DEVICE_ID</code> في Settings → Secrets لإرسال SMS فعلياً.
+                {smsAuthInvalid ? (
+                  <>
+                    تم رفض <code className="font-mono text-amber-100">TEXTBEE_API_KEY</code> من بوابة textbee.dev. يمكنك المتابعة الآن وإدخال الرمز{' '}
+                    <code className="font-mono text-amber-100">123456</code>، أو تحديث المفتاح في Settings → Secrets.
+                  </>
+                ) : (
+                  <>
+                    يمكنك المتابعة وإدخال الرمز <code className="font-mono text-amber-100">123456</code>، أو إضافة <code className="font-mono text-amber-100">TEXTBEE_API_KEY</code> و{' '}
+                    <code className="font-mono text-amber-100">TEXTBEE_DEVICE_ID</code> في Settings → Secrets لإرسال SMS فعلياً.
+                  </>
+                )}
               </div>
             </div>
           )}
@@ -590,10 +635,11 @@ export const PhoneAuthScreen: React.FC = () => {
                 </label>
                 <input
                   type="text"
+                  required
                   maxLength={60}
                   value={displayName}
                   onChange={e => setDisplayName(e.target.value)}
-                  placeholder="مستخدم واتساب أكرم"
+                  placeholder="اكتب اسمك الظاهر للمستخدمين"
                   className="w-full bg-[#182229] border border-[#2a3942] focus:border-[#00a884] focus:ring-2 focus:ring-[#00a884]/20 rounded-xl px-3.5 py-2.5 text-sm text-[#e9edef] placeholder-[#8696a0] focus:outline-none transition-all"
                 />
               </div>
@@ -634,7 +680,7 @@ export const PhoneAuthScreen: React.FC = () => {
                     required
                     value={localNumber}
                     onChange={e => setLocalNumber(e.target.value)}
-                    placeholder="738766810"
+                    placeholder="7XXXXXXXX"
                     className="w-full bg-[#182229] border border-[#2a3942] focus:border-[#00a884] focus:ring-2 focus:ring-[#00a884]/20 rounded-xl px-3.5 py-2.5 text-sm font-mono text-[#e9edef] placeholder-[#8696a0] focus:outline-none transition-all"
                   />
                 </div>

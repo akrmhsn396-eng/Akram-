@@ -67,6 +67,16 @@ class CryptoService {
   }
 
   /**
+   * Clears all in-memory symmetric session keys and rotates identity keys
+   */
+  async clearSessionKeys(): Promise<void> {
+    this.symmetricKeys.clear();
+    this.userKeyPair = null;
+    this.userFingerprint = '';
+    await this.initUserKeys();
+  }
+
+  /**
    * Encrypts plaintext string using AES-GCM 256-bit
    */
   async encrypt(

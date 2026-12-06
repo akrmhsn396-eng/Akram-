@@ -229,9 +229,9 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ onOpenClearData })
       // ignore
     }
     return {
-      hasPassword: true,
-      twoFactorEnabled: true,
-      appLockEnabled: true,
+      hasPassword: false,
+      twoFactorEnabled: false,
+      appLockEnabled: false,
       pinHint: '',
     };
   });
@@ -243,6 +243,25 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ onOpenClearData })
       // ignore
     }
   }, [securityLockState]);
+
+  useEffect(() => {
+    const handleAppReset = () => {
+      setSecurityLockState({
+        hasPassword: false,
+        twoFactorEnabled: false,
+        appLockEnabled: false,
+        pinHint: '',
+      });
+      setSubPage(null);
+      setIsSearchOpen(false);
+      setSettingsSearch('');
+      setSelectedChatForStorage(null);
+      setSecurityModalMode(null);
+      setIsPrivacyCheckupOpen(false);
+    };
+    window.addEventListener('akram:app-reset', handleAppReset);
+    return () => window.removeEventListener('akram:app-reset', handleAppReset);
+  }, []);
 
   const [securityModalMode, setSecurityModalMode] = useState<null | 'password' | '2fa' | 'applock'>(null);
   const [pinInput, setPinInput] = useState('');
@@ -345,19 +364,20 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ onOpenClearData })
   }, [chatStorageBreakdown]);
 
   const { availableStorageLabel, otherAppsLabel, whatsappStorageRatio, otherAppsStorageRatio, freeStorageRatio } = useMemo(() => {
-    const quota = deviceStorageEstimate.quota || 64 * 1024 * 1024 * 1024;
+    const hasQuota = deviceStorageEstimate.quota > 0;
+    const quota = hasQuota ? deviceStorageEstimate.quota : totalWhatsAppBytes;
     const totalUsage = Math.max(totalWhatsAppBytes, deviceStorageEstimate.usage || totalWhatsAppBytes);
-    const freeBytes = Math.max(0, quota - totalUsage);
+    const freeBytes = hasQuota ? Math.max(0, quota - totalUsage) : 0;
     const otherBytes = Math.max(0, totalUsage - totalWhatsAppBytes);
 
     const waRatio = quota > 0 ? (totalWhatsAppBytes / quota) * 100 : 0;
     const otherRatio = quota > 0 ? (otherBytes / quota) * 100 : 0;
 
     return {
-      availableStorageLabel: formatArabicStorage(freeBytes || 2.5 * 1024 * 1024 * 1024),
-      otherAppsLabel: formatArabicStorage(otherBytes || 53 * 1024 * 1024 * 1024),
+      availableStorageLabel: hasQuota ? formatArabicStorage(freeBytes) : '٠ بايت',
+      otherAppsLabel: formatArabicStorage(otherBytes),
       whatsappStorageRatio: totalWhatsAppBytes > 0 ? Math.min(100, Math.max(1, Math.round(waRatio))) : 0,
-      otherAppsStorageRatio: otherBytes > 0 ? Math.min(100, Math.max(1, Math.round(otherRatio))) : (totalWhatsAppBytes === 0 ? 0 : 5),
+      otherAppsStorageRatio: otherBytes > 0 ? Math.min(100, Math.max(1, Math.round(otherRatio))) : 0,
       freeStorageRatio: Math.max(0, 100 - waRatio - otherRatio),
     };
   }, [deviceStorageEstimate, totalWhatsAppBytes]);
@@ -871,7 +891,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ onOpenClearData })
               >
                 <img
                   src={userProfile.avatar}
-                  alt={userProfile.name}
+                  alt={userProfile.name || 'صورة الحساب'}
                   className="w-20 h-20 rounded-full object-cover ring-2 ring-[#00a884]/70 shadow-lg"
                 />
                 <span
@@ -888,7 +908,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ onOpenClearData })
                 className="relative z-10 flex items-center gap-1.5 text-lg font-bold text-[#e9edef] light:text-slate-900"
               >
                 <ChevronDown className="w-4 h-4 text-[#8696a0]" />
-                <span>{userProfile.name}</span>
+                <span>{userProfile.name || 'أضف اسمك الظاهر'}</span>
                 {(isPhoneVerified || isCloudRegistered) && (
                   <span title="حساب موثّق" className="inline-flex items-center shrink-0">
                     <ShieldCheck className="w-4 h-4 text-[#00a884]" />
@@ -2181,8 +2201,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ onOpenClearData })
             className="w-full flex items-center justify-between px-4 py-3.5 hover:bg-[#182229] text-right min-h-[52px] text-rose-400"
           >
             <div>
-              <span className="text-sm font-medium block">تصفير كافة البيانات ومسح الذاكرة</span>
-              <span className="text-xs text-rose-400/70">تصفير الرسائل التجريبية والنسخ وسجل التخزين</span>
+              <span className="text-sm font-medium block">تصفير كافة البيانات وتجهيز النسخة الأصلية</span>
+              <span className="text-xs text-rose-400/70">مسح كامل للمحادثات والنسخ المحلية وسجل التخزين</span>
             </div>
             <Trash2 className="w-4 h-4" />
           </button>
@@ -2950,9 +2970,9 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({ onOpenClearData })
               تتم حماية محادثاتك بتشفير طرف إلى طرف (AES-GCM 256-bit) عبر Web Crypto API ولا يتم مشاركة بياناتك مع أي جهات خارجية.
             </p>
             <div className="pt-2 border-t border-[#222d34] text-xs text-[#8696a0] flex justify-between">
-              <span>بريد الدعم:</span>
+              <span>إصدار التطبيق:</span>
               <span className="text-[#e9edef] font-mono" dir="ltr">
-                akrmhsn396@gmail.com
+                v1.2.0 (Official)
               </span>
             </div>
           </div>

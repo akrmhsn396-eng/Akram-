@@ -43,6 +43,28 @@
     <script>
       (function () {
         try {
+          var PROD_EPOCH = 'akram_prod_clean_2026_12_06_r2';
+          if (window.localStorage.getItem('akram_whatsapp_prod_epoch') !== PROD_EPOCH) {
+            var toRemove = [];
+            for (var i = 0; i < window.localStorage.length; i++) {
+              var key = window.localStorage.key(i);
+              if (
+                key &&
+                (key.indexOf('akram_whatsapp_') === 0 || key.indexOf('firebase:') === 0) &&
+                key !== 'akram_whatsapp_api_base_url'
+              ) {
+                toRemove.push(key);
+              }
+            }
+            for (var j = 0; j < toRemove.length; j++) {
+              window.localStorage.removeItem(toRemove[j]);
+            }
+            try {
+              window.sessionStorage.removeItem('google_contacts_access_token');
+            } catch (err) {}
+            window.localStorage.setItem('akram_whatsapp_prod_epoch', PROD_EPOCH);
+            window.localStorage.setItem('akram_whatsapp_needs_firebase_reset', '1');
+          }
           var mode = window.localStorage.getItem('akram_whatsapp_theme_v2') || 'dark';
           var isDark = mode === 'dark' || (mode === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
           var root = document.documentElement;

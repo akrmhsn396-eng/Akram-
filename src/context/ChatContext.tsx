@@ -56,12 +56,15 @@ import {
   lookupRegisteredUserByPhone,
   createVerifiedContactAndChat,
   deleteCloudContact,
+  clearMyCloudContacts,
+  deleteMyRegisteredPhone,
   sendCloudMessage,
   markCloudMessageDeleted,
   normalizePhoneToE164,
   getDeterministicChatId,
   timestampToMillis,
 } from '../services/userRegistryService';
+import { clearServiceWorkerCaches } from '../services/storageAnalyticsService';
 
 // Safe localStorage wrapper that never throws in sandboxed iframes or private browsing
 const safeStorage = {
@@ -207,7 +210,7 @@ interface ChatContextType {
   deleteMessage: (contactId: string, messageId: string, mode?: 'me' | 'everyone') => Promise<void>;
   updateUserProfile: (updates: Partial<UserProfile>) => void;
   resetUserProfile: () => void;
-  clearAllAppData: () => void;
+  clearAllAppData: (options?: { factoryReset?: boolean }) => Promise<void>;
   isProfileModalOpen: boolean;
   setIsProfileModalOpen: (open: boolean) => void;
   createAvatarFromInitials: (name: string, color: string) => string;
@@ -289,6 +292,7 @@ const STORAGE_KEYS = {
   theme: 'akram_whatsapp_theme_v2',
   deletedForMe: 'akram_whatsapp_deleted_for_me_v2',
   localReadAt: 'akram_whatsapp_local_read_at_v2',
+  securityLock: 'akram_whatsapp_security_lock_v2',
 };
 
 const defaultPreferences: AppPreferences = {
@@ -336,9 +340,9 @@ const defaultPreferences: AppPreferences = {
 
 const initialUserProfile: UserProfile = {
   id: 'user_akram',
-  name: 'مستخدم واتساب أكرم',
+  name: '',
   phone: '',
-  avatar: createSvgAvatar('أكرم', '#00a884'),
+  avatar: createSvgAvatar('؟', '#00a884'),
   about: 'أستخدم واتساب أكرم 🔒',
   status: 'online',
   safetyNumber: '39481 02938 48192 84920 18293 84729 45920 18239 88301 92845 10293 84719',
@@ -399,6 +403,11 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return initialUserProfile;
     }
   });
+
+  const userProfileRef = useRef<UserProfile>(userProfile);
+  useEffect(() => {
+    userProfileRef.current = userProfile;
+  }, [userProfile]);
 
   const [savedCloudContacts, setSavedCloudContacts] = useState<ChatContact[]>([]);
   const [chatThreadsA, setChatThreadsA] = useState<CloudChatThreadItem[]>([]);
@@ -650,11 +659,13 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
         };
 
         setVerifiedPhone(srvUser.phone);
+        const srvUsername = srvUser.username?.trim() ? srvUser.username.trim() : undefined;
+        const srvEmail = srvUser.email?.trim() ? srvUser.email.trim() : undefined;
         setUserProfile(prev => {
-          const nextName = srvUser.displayName || prev.name;
-          const nextAvatar = srvUser.avatar || prev.avatar || createSvgAvatar(nextName.slice(0, 2) || 'أكرم', '#00a884');
-          const nextUsername = srvUser.username !== undefined ? srvUser.username : prev.username;
-          const nextEmail = srvUser.email !== undefined ? srvUser.email : prev.email;
+          const rawSrvName = (srvUser.displayName || '').trim();
+          const nextName = rawSrvName === 'مستخدم واتساب أكرم' ? '' : rawSrvName;
+          const nextAvatar =
+            srvUser.avatar || createSvgAvatar(nextName.slice(0, 2) || '؟', '#00a884');
 
           setStories(currStories => {
             let changed = false;
@@ -691,25 +702,30 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
             uid: srvUser.uid,
             name: nextName,
             phone: srvUser.phone,
-            about: srvUser.about || prev.about,
-            safetyNumber: srvUser.safetyNumber || prev.safetyNumber,
-            status: srvUser.status || prev.status,
-            username: nextUsername,
-            email: nextEmail,
+            about: srvUser.about !== undefined ? srvUser.about : 'أستخدم واتساب أكرم 🔒',
+            safetyNumber: srvUser.safetyNumber || initialUserProfile.safetyNumber,
+            status: srvUser.status || 'online',
+            username: srvUsername,
+            email: srvEmail,
             avatar: nextAvatar,
             isCloudRegistered: true,
           };
         });
 
         setAppPreferences(prevPrefs => {
-          const patch: Partial<AppPreferences> = {};
-          if (srvUser.username && srvUser.username !== prevPrefs.username) {
-            patch.username = srvUser.username;
+          const targetUsername = srvUsername || '';
+          const targetEmail = srvEmail || '';
+          if (
+            prevPrefs.username === targetUsername &&
+            prevPrefs.recoveryEmail === targetEmail
+          ) {
+            return prevPrefs;
           }
-          if (srvUser.email && srvUser.email !== prevPrefs.recoveryEmail) {
-            patch.recoveryEmail = srvUser.email;
-          }
-          return Object.keys(patch).length > 0 ? { ...prevPrefs, ...patch } : prevPrefs;
+          return {
+            ...prevPrefs,
+            username: targetUsername,
+            recoveryEmail: targetEmail,
+          };
         });
 
         setIsAuthScreenOpen(false);
@@ -842,6 +858,36 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
     []
   );
 
+  // One-time startup purge of pre-production Firebase Auth IndexedDB & Service Worker caches
+  useEffect(() => {
+    let needsReset = false;
+    try {
+      needsReset = window.localStorage?.getItem('akram_whatsapp_needs_firebase_reset') === '1';
+      if (needsReset) {
+        window.localStorage?.removeItem('akram_whatsapp_needs_firebase_reset');
+      }
+    } catch {
+      needsReset = false;
+    }
+    if (!needsReset) return;
+
+    void cryptoService.clearSessionKeys().catch(() => undefined);
+    void clearServiceWorkerCaches().catch(() => undefined);
+    void signOut(auth).catch(() => undefined);
+    setAuthToken(null);
+    setVerifiedPhone(null);
+    setServerContacts([]);
+    setSavedCloudContacts([]);
+    setChatThreadsA([]);
+    setChatThreadsB([]);
+    setMessages({});
+    setActiveContactState(null);
+    setUserProfile(initialUserProfile);
+    setAppPreferences({ ...defaultPreferences });
+    setIsAuthScreenOpen(true);
+    window.dispatchEvent(new CustomEvent('akram:app-reset', { detail: { factoryReset: true } }));
+  }, []);
+
   // Hydrate persisted phone-OTP session on startup and poll for live messages
   useEffect(() => {
     if (!authToken) return;
@@ -855,11 +901,21 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const clearExpiredSession = () => {
       try {
         window.localStorage?.removeItem(STORAGE_KEYS.auth);
+        window.localStorage?.removeItem(STORAGE_KEYS.profile);
       } catch {
         // ignore
       }
       setAuthToken(null);
       setVerifiedPhone(null);
+      setServerContacts([]);
+      setMessages({});
+      setActiveContactState(null);
+      setUserProfile(initialUserProfile);
+      setAppPreferences(prev =>
+        prev.username || prev.recoveryEmail
+          ? { ...prev, username: '', recoveryEmail: '' }
+          : prev
+      );
       setIsAuthScreenOpen(true);
     };
 
@@ -901,15 +957,12 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setMessages({});
         setActiveContactState(null);
         setVerifiedPhone(null);
-        setUserProfile(prev => ({
-          ...prev,
-          id: 'user_akram',
-          uid: undefined,
-          email: undefined,
-          phone: '',
-          phoneHash: undefined,
-          isCloudRegistered: false,
-        }));
+        setUserProfile(initialUserProfile);
+        setAppPreferences(prev =>
+          prev.username || prev.recoveryEmail
+            ? { ...prev, username: '', recoveryEmail: '' }
+            : prev
+        );
         setIsAuthScreenOpen(true);
         return;
       }
@@ -1521,10 +1574,15 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const resetUserProfile = useCallback(() => {
     setUserProfile(prev => {
+      const preservedName = prev.isCloudRegistered && prev.name && prev.name !== 'مستخدم واتساب أكرم'
+        ? prev.name
+        : '';
       const next: UserProfile = {
         ...initialUserProfile,
         id: prev.uid || initialUserProfile.id,
         uid: prev.uid,
+        name: preservedName,
+        avatar: createSvgAvatar(preservedName.slice(0, 2) || '؟', '#00a884'),
         email: prev.email,
         phone: prev.phone,
         phoneHash: prev.phoneHash,
@@ -1546,7 +1604,7 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
             ? {
                 ...story,
                 contactId: next.id,
-                contactName: `حالتي (${next.name})`,
+                contactName: `حالتي (${next.name || 'أنا'})`,
                 contactAvatar: next.avatar,
               }
             : story
@@ -1557,7 +1615,7 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
         void updateMyCloudProfile({
           uid: prev.uid,
           phoneHash: prev.phoneHash,
-          displayName: next.name,
+          displayName: next.name || 'مستخدم جديد',
           about: next.about,
           safetyNumber: next.safetyNumber,
         }).catch(err => console.error('Cloud profile reset sync failed:', err));
@@ -1584,89 +1642,130 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
   }, []);
 
-  const clearAllAppData = useCallback(() => {
-    setCallHistory([]);
-    setStories([]);
-    setActiveContactState(null);
-    setActiveStoryIndex(null);
-    setSearchQuery('');
-    setMessages({});
-    setLocalGroups([]);
-    setCommunities([]);
-    setBroadcastLists([]);
-    setStarredMessageIds([]);
-    setEvents([]);
-    setLinkedDevices([getCurrentDeviceItem()]);
-    setDeletedForMeIds([]);
-    setLocalReadAt({});
-    setStatusPrivacy({ mode: 'contacts', excludedIds: [], includedIds: [] });
-    setSavedCloudContacts([]);
-    setChatThreadsA([]);
-    setChatThreadsB([]);
-    setServerContacts([]);
-    localMediaCacheRef.current = {};
-    setActiveTab('chats');
-    setAppPreferences({
-      ...defaultPreferences,
-      networkStatsResetDate: Date.now(),
-    });
-    setUserProfile(prev => {
-      const next: UserProfile = prev.isCloudRegistered
-        ? {
-            ...initialUserProfile,
-            id: prev.uid || initialUserProfile.id,
-            uid: prev.uid,
-            phone: prev.phone,
-            phoneHash: prev.phoneHash,
-            safetyNumber: prev.safetyNumber || initialUserProfile.safetyNumber,
-            isCloudRegistered: prev.isCloudRegistered,
-          }
-        : initialUserProfile;
-      if (authTokenRef.current && !isLocalFallbackToken(authTokenRef.current)) {
-        void fetch(buildApiUrl('/api/users/me'), {
-          method: 'PATCH',
+  const clearAllAppData = useCallback(
+    async (options?: { factoryReset?: boolean }): Promise<void> => {
+      const factoryReset = Boolean(options?.factoryReset);
+      const activeToken = authTokenRef.current;
+      const currentUser = auth.currentUser;
+
+      // 1. Clear server-side contacts, chats, and optionally deregister account
+      if (activeToken && !isLocalFallbackToken(activeToken)) {
+        await fetch(buildApiUrl('/api/users/me/reset'), {
+          method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${authTokenRef.current}`,
+            Authorization: `Bearer ${activeToken}`,
           },
-          body: JSON.stringify({
-            displayName: next.name,
-            about: next.about,
-            status: next.status,
-            avatar: next.avatar,
-            username: '',
-            email: '',
-          }),
+          body: JSON.stringify({ deleteAccount: factoryReset }),
         }).catch(() => undefined);
       }
-      return next;
-    });
-    try {
-      [
-        STORAGE_KEYS.calls,
-        STORAGE_KEYS.stories,
-        STORAGE_KEYS.groups,
-        STORAGE_KEYS.groupMessages,
-        STORAGE_KEYS.communities,
-        STORAGE_KEYS.broadcasts,
-        STORAGE_KEYS.devices,
-        STORAGE_KEYS.starred,
-        STORAGE_KEYS.statusPrivacy,
-        STORAGE_KEYS.events,
-        STORAGE_KEYS.preferences,
-        STORAGE_KEYS.deletedForMe,
-        STORAGE_KEYS.localReadAt,
-        'akram_whatsapp_profile',
-        'akram_whatsapp_contacts',
-        'akram_whatsapp_contacts_v2',
-        'akram_whatsapp_messages',
-        'akram_whatsapp_messages_v2',
-        'akram_whatsapp_calls',
-      ].forEach(k => window.localStorage?.removeItem(k));
-    } catch {
-      // ignore
-    }
-  }, [setActiveTab]);
+
+      // 2. Clear Firestore contacts and registered phone lookup when signed in with Firebase Auth
+      if (currentUser) {
+        await clearMyCloudContacts(currentUser.uid).catch(() => undefined);
+        if (factoryReset && userProfileRef.current.phoneHash) {
+          await deleteMyRegisteredPhone(
+            currentUser.uid,
+            userProfileRef.current.phoneHash
+          ).catch(() => undefined);
+        }
+      }
+
+      // 3. Clear in-memory encryption session keys and Service Worker caches
+      await cryptoService.clearSessionKeys().catch(() => undefined);
+      await clearServiceWorkerCaches().catch(() => undefined);
+
+      // 4. Reset all in-memory UI and data state
+      setCallHistory([]);
+      setStories([]);
+      setActiveContactState(null);
+      setActiveStoryIndex(null);
+      setSearchQuery('');
+      setMessages({});
+      setLocalGroups([]);
+      setCommunities([]);
+      setBroadcastLists([]);
+      setStarredMessageIds([]);
+      setEvents([]);
+      setLinkedDevices([getCurrentDeviceItem()]);
+      setDeletedForMeIds([]);
+      setLocalReadAt({});
+      setStatusPrivacy({ mode: 'contacts', excludedIds: [], includedIds: [] });
+      setSavedCloudContacts([]);
+      setChatThreadsA([]);
+      setChatThreadsB([]);
+      setServerContacts([]);
+      setActiveFeatureSheet(null);
+      setIsProfileModalOpen(false);
+      setIsSafetyModalOpen(false);
+      setSelectedContactForSafety(null);
+      setIsAddStatusModalOpen(false);
+      localMediaCacheRef.current = {};
+      setActiveTab('chats');
+      setAppPreferences({ ...defaultPreferences });
+
+      if (factoryReset) {
+        setThemeModeState('dark');
+        setAuthToken(null);
+        setVerifiedPhone(null);
+        setUserProfile(initialUserProfile);
+        try {
+          await signOut(auth);
+        } catch {
+          // ignore
+        }
+        setIsAuthScreenOpen(true);
+      } else {
+        setUserProfile(prev =>
+          prev.isCloudRegistered
+            ? {
+                ...initialUserProfile,
+                id: prev.uid || initialUserProfile.id,
+                uid: prev.uid,
+                phone: prev.phone,
+                phoneHash: prev.phoneHash,
+                safetyNumber: prev.safetyNumber || initialUserProfile.safetyNumber,
+                isCloudRegistered: prev.isCloudRegistered,
+              }
+            : initialUserProfile
+        );
+      }
+
+      // 5. Remove all local storage and session storage entries
+      try {
+        [
+          STORAGE_KEYS.calls,
+          STORAGE_KEYS.stories,
+          STORAGE_KEYS.groups,
+          STORAGE_KEYS.groupMessages,
+          STORAGE_KEYS.communities,
+          STORAGE_KEYS.broadcasts,
+          STORAGE_KEYS.devices,
+          STORAGE_KEYS.starred,
+          STORAGE_KEYS.statusPrivacy,
+          STORAGE_KEYS.events,
+          STORAGE_KEYS.preferences,
+          STORAGE_KEYS.deletedForMe,
+          STORAGE_KEYS.localReadAt,
+          STORAGE_KEYS.securityLock,
+          ...(factoryReset ? [STORAGE_KEYS.auth, STORAGE_KEYS.profile, STORAGE_KEYS.theme] : []),
+          'akram_whatsapp_profile',
+          'akram_whatsapp_contacts',
+          'akram_whatsapp_contacts_v2',
+          'akram_whatsapp_messages',
+          'akram_whatsapp_messages_v2',
+          'akram_whatsapp_calls',
+        ].forEach(k => window.localStorage?.removeItem(k));
+        window.sessionStorage?.removeItem('google_contacts_access_token');
+        window.dispatchEvent(
+          new CustomEvent('akram:app-reset', { detail: { factoryReset } })
+        );
+      } catch {
+        // ignore
+      }
+    },
+    [setActiveTab]
+  );
 
   const signInWithGoogle = useCallback(async (): Promise<{
     success: boolean;
@@ -1690,19 +1789,26 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const existing = await fetchMyUserProfile(user.uid);
       if (existing && existing.phoneVerified) {
         setVerifiedPhone(existing.phone);
-        setUserProfile(prev => ({
-          ...prev,
-          id: user.uid,
-          uid: user.uid,
-          email: existing.email,
-          name: existing.displayName,
-          phone: existing.phone,
-          phoneHash: existing.phoneHash,
-          about: existing.about || prev.about,
-          safetyNumber: existing.safetyNumber || prev.safetyNumber,
-          avatar: prev.avatar || createSvgAvatar(existing.displayName.slice(0, 2) || 'أكرم', '#00a884'),
-          isCloudRegistered: true,
-        }));
+        setUserProfile(prev => {
+          const isCustomPhoto = Boolean(
+            prev.avatar && !prev.avatar.startsWith('data:image/svg+xml')
+          );
+          return {
+            ...prev,
+            id: user.uid,
+            uid: user.uid,
+            email: existing.email,
+            name: existing.displayName,
+            phone: existing.phone,
+            phoneHash: existing.phoneHash,
+            about: existing.about || prev.about,
+            safetyNumber: existing.safetyNumber || prev.safetyNumber,
+            avatar: isCustomPhoto
+              ? prev.avatar
+              : createSvgAvatar(existing.displayName.slice(0, 2) || '؟', '#00a884'),
+            isCloudRegistered: true,
+          };
+        });
         setIsAuthScreenOpen(false);
         return { success: true, alreadyRegistered: true };
       }
@@ -1742,9 +1848,15 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
     ): Promise<{ success: boolean; error?: string }> => {
       const currentUser = auth.currentUser;
       const cleanedPhone = normalizePhoneToE164(phone, '+967') || phone.trim();
-      const nameToUse = (displayName || userProfile.name || 'مستخدم واتساب أكرم').trim();
+      const nameToUse = (displayName || userProfile.name || '').trim() || 'مستخدم جديد';
       const emailToUse = userProfile.email || appPreferencesRef.current.recoveryEmail || '';
       const usernameToUse = userProfile.username || appPreferencesRef.current.username || '';
+      const hasCustomPhoto = Boolean(
+        userProfile.avatar && !userProfile.avatar.startsWith('data:image/svg+xml')
+      );
+      const avatarToUse = hasCustomPhoto
+        ? userProfile.avatar
+        : createSvgAvatar(nameToUse.slice(0, 2) || '؟', '#00a884');
       let resolvedUid = userProfile.uid || `u_${cleanedPhone.replace(/\D/g, '') || Date.now()}`;
 
       // 1. Register user in backend directory if using a server-signed session token
@@ -1763,7 +1875,7 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
               status: userProfile.status,
               username: usernameToUse,
               email: emailToUse,
-              avatar: userProfile.avatar,
+              avatar: avatarToUse,
             }),
           });
           const regData = await regRes.json().catch(() => null);
@@ -1806,8 +1918,9 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setAuthToken(token);
           setVerifiedPhone(registered.phone);
           setUserProfile(prev => {
-            const nextAvatar =
-              prev.avatar || createSvgAvatar(registered.displayName.slice(0, 2) || 'أكرم', '#00a884');
+            const nextAvatar = hasCustomPhoto
+              ? prev.avatar
+              : createSvgAvatar(registered.displayName.slice(0, 2) || '؟', '#00a884');
             setStories(currStories =>
               currStories.map(s =>
                 s.contactId === 'user_akram' || s.contactId === prev.id || s.contactId === currentUser.uid
@@ -1852,8 +1965,7 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setAuthToken(token);
       setVerifiedPhone(cleanedPhone);
       setUserProfile(prev => {
-        const nextAvatar =
-          prev.avatar || createSvgAvatar(nameToUse.slice(0, 2) || 'أكرم', '#00a884');
+        const nextAvatar = avatarToUse;
         setStories(currStories =>
           currStories.map(s =>
             s.contactId === 'user_akram' || s.contactId === prev.id || s.contactId === resolvedUid
@@ -1913,6 +2025,7 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
     try {
       window.localStorage?.removeItem(STORAGE_KEYS.auth);
+      window.localStorage?.removeItem(STORAGE_KEYS.profile);
     } catch {
       // ignore
     }
@@ -1929,15 +2042,12 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setChatThreadsB([]);
     setMessages({});
     setActiveContactState(null);
-    setUserProfile(prev => ({
-      ...prev,
-      id: 'user_akram',
-      uid: undefined,
-      email: undefined,
-      phone: '',
-      phoneHash: undefined,
-      isCloudRegistered: false,
-    }));
+    setUserProfile(initialUserProfile);
+    setAppPreferences(prev =>
+      prev.username || prev.recoveryEmail
+        ? { ...prev, username: '', recoveryEmail: '' }
+        : prev
+    );
     setIsAuthScreenOpen(true);
   }, [authToken]);
 
@@ -1996,7 +2106,7 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (!normalizedPhone) {
         return {
           success: false,
-          error: 'يرجى إدخال رقم هاتف دولي صحيح (مثال: 738766810 مع رمز الدولة).',
+          error: 'يرجى إدخال رقم هاتف دولي صحيح بدون أصفار بادئة مع رمز الدولة.',
         };
       }
 

@@ -167,7 +167,7 @@ export const Sidebar: React.FC = () => {
           >
             <img
               src={userProfile.avatar}
-              alt={userProfile.name}
+              alt={userProfile.name || 'صورة الحساب'}
               className="w-10 h-10 rounded-full object-cover ring-2 ring-[#00a884]/40"
             />
             <span
@@ -189,7 +189,7 @@ export const Sidebar: React.FC = () => {
               </span>
             </span>
             <span className="text-[11px] text-[#8696a0] truncate max-w-[140px]">
-              {userProfile.name} · {userProfile.status === 'online' ? 'متصل' : 'مخفي'}
+              {userProfile.name || 'حساب جديد'} · {userProfile.status === 'online' ? 'متصل' : 'مخفي'}
             </span>
           </div>
         </div>
@@ -850,34 +850,46 @@ export const Sidebar: React.FC = () => {
         )}
       </div>
 
-      {/* Clear All Local Data Confirmation Modal */}
+      {/* Clear All Data & Factory Reset Confirmation Modal */}
       {isClearDataModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="w-full max-w-sm bg-[#222e35] light:bg-white rounded-2xl p-5 border border-[#374248] light:border-slate-200 shadow-2xl text-slate-100 light:text-slate-900 space-y-4">
             <div className="flex items-center gap-2.5 text-rose-500">
               <AlertTriangle className="w-5 h-5 shrink-0" />
-              <h3 className="text-base font-bold text-[#e9edef] light:text-slate-900">مسح كافة البيانات المحلية؟</h3>
+              <h3 className="text-base font-bold text-[#e9edef] light:text-slate-900">
+                تصفير البيانات وتجهيز النسخة الأصلية
+              </h3>
             </div>
             <p className="text-xs text-[#8696a0] light:text-slate-600 leading-relaxed">
-              سيتم حذف جميع المحادثات، جهات الاتصال، سجل المكالمات، والحالات من هذا الجهاز نهائياً وإعادة تهيئة الملف الشخصي.
+              اختر مستوى التصفير المطلوب لتنظيف جميع المحادثات والجهات والمكالمات والحالات والمخزن المؤقت ومفاتيح الجلسة بشكل كامل:
             </p>
-            <div className="flex items-center justify-end gap-2 pt-1">
+            <div className="space-y-2 pt-1">
               <button
                 type="button"
-                onClick={() => setIsClearDataModalOpen(false)}
-                className="px-4 py-2 text-xs text-[#8696a0] light:text-slate-600 hover:text-[#d1d7db] light:hover:text-slate-900 transition-colors"
+                onClick={async () => {
+                  setIsClearDataModalOpen(false);
+                  await clearAllAppData({ factoryReset: true });
+                }}
+                className="w-full px-4 py-2.5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold rounded-xl transition-colors text-center"
               >
-                إلغاء
+                تصفير تام وتجهيز النسخة الأصلية (من الصفر)
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  clearAllAppData();
+                onClick={async () => {
                   setIsClearDataModalOpen(false);
+                  await clearAllAppData({ factoryReset: false });
                 }}
-                className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold rounded-lg transition-colors"
+                className="w-full px-4 py-2.5 bg-[#182229] light:bg-slate-100 hover:bg-[#2a3942] light:hover:bg-slate-200 border border-[#374248] light:border-slate-300 text-[#e9edef] light:text-slate-800 text-xs font-semibold rounded-xl transition-colors text-center"
               >
-                تأكيد المسح النهائي
+                تصفير المحادثات والبيانات فقط (إبقاء الحساب)
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsClearDataModalOpen(false)}
+                className="w-full px-4 py-2 text-xs text-[#8696a0] light:text-slate-600 hover:text-[#d1d7db] light:hover:text-slate-900 transition-colors text-center"
+              >
+                إلغاء
               </button>
             </div>
           </div>
@@ -959,7 +971,7 @@ export const Sidebar: React.FC = () => {
                     <input
                       type="tel"
                       required
-                      placeholder="738766810"
+                      placeholder="7XXXXXXXX"
                       value={newContactPhone}
                       onChange={e => {
                         setNewContactPhone(e.target.value);

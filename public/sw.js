@@ -1,5 +1,5 @@
-const SHELL_CACHE = 'akram-whatsapp-shell-v5';
-const RUNTIME_CACHE = 'akram-whatsapp-assets-v5';
+const SHELL_CACHE = 'akram-whatsapp-shell-v7';
+const RUNTIME_CACHE = 'akram-whatsapp-assets-v7';
 const CORE_SHELL_URLS = [
   '/',
   '/manifest.json',
