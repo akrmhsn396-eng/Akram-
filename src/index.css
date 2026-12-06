@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
+@custom-variant light (&:where(.light, .light *));
 
 html,
 body,
@@ -14,6 +15,13 @@ body,
   background-color: #0b141a;
   overscroll-behavior: none;
   -webkit-tap-highlight-color: transparent;
+}
+
+html.light,
+html.light body,
+html.light #root {
+  background-color: #f0f2f5;
+  color: #0f172a;
 }
 
 /* Safe area padding utilities for mobile notches and bottom bars */
@@ -67,3 +75,67 @@ body,
   background-image: radial-gradient(rgba(0, 0, 0, 0.04) 1px, transparent 1px);
   background-size: 24px 24px;
 }
+
+/* Light-mode surface adaptation for Settings sub-pages and secondary modals */
+html.light .settings-theme-scope [class~="bg-[#0b141a]"]:not([class*="light:bg-"]) {
+  background-color: #ffffff;
+}
+html.light .settings-theme-scope [class~="bg-[#111b21]"]:not([class*="light:bg-"]) {
+  background-color: #f8fafc;
+}
+html.light .settings-theme-scope [class~="bg-[#182229]"]:not([class*="light:bg-"]) {
+  background-color: #f1f5f9;
+}
+html.light .settings-theme-scope [class~="bg-[#102b24]"]:not([class*="light:bg-"]) {
+  background-color: #ecfdf5;
+}
+html.light .settings-theme-scope [class~="bg-[#202c33]"]:not([class*="light:bg-"]),
+html.light .settings-theme-scope [class~="bg-[#222e35]"]:not([class*="light:bg-"]),
+html.light .settings-theme-scope [class~="bg-[#233138]"]:not([class*="light:bg-"]) {
+  background-color: #ffffff;
+}
+html.light .settings-theme-scope [class~="bg-[#2a3942]"]:not([class*="light:bg-"]) {
+  background-color: #e2e8f0;
+}
+html.light .settings-theme-scope [class~="hover:bg-[#182229]"]:not([class*="light:hover:bg-"]):hover,
+html.light .settings-theme-scope [class~="hover:bg-[#202c33]"]:not([class*="light:hover:bg-"]):hover {
+  background-color: #f1f5f9;
+}
+html.light .settings-theme-scope [class~="hover:bg-[#2a3942]"]:not([class*="light:hover:bg-"]):hover {
+  background-color: #e2e8f0;
+}
+html.light .settings-theme-scope [class~="text-[#e9edef]"]:not([class*="light:text-"]),
+html.light .settings-theme-scope [class~="text-slate-100"]:not([class*="light:text-"]) {
+  color: #0f172a;
+}
+html.light .settings-theme-scope [class~="text-[#d1d7db]"]:not([class*="light:text-"]),
+html.light .settings-theme-scope [class~="text-[#aebac1]"]:not([class*="light:text-"]) {
+  color: #334155;
+}
+html.light .settings-theme-scope [class~="text-[#8696a0]"]:not([class*="light:text-"]) {
+  color: #64748b;
+}
+html.light .settings-theme-scope [class~="hover:text-[#e9edef]"]:not([class*="light:hover:text-"]):hover,
+html.light .settings-theme-scope [class~="hover:text-[#d1d7db]"]:not([class*="light:hover:text-"]):hover {
+  color: #0f172a;
+}
+html.light .settings-theme-scope [class~="text-amber-300"]:not([class*="light:text-"]) {
+  color: #b45309;
+}
+html.light .settings-theme-scope [class~="text-rose-300"]:not([class*="light:text-"]) {
+  color: #be123c;
+}
+html.light .settings-theme-scope [class~="border-[#1c272e]"]:not([class*="light:border-"]),
+html.light .settings-theme-scope [class~="border-[#222d34]"]:not([class*="light:border-"]),
+html.light .settings-theme-scope [class~="border-[#2a3942]"]:not([class*="light:border-"]),
+html.light .settings-theme-scope [class~="border-[#313d45]"]:not([class*="light:border-"]),
+html.light .settings-theme-scope [class~="border-[#374248]"]:not([class*="light:border-"]) {
+  border-color: #e2e8f0;
+}
+html.light .settings-theme-scope [class~="divide-[#1c272e]"]:not([class*="light:divide-"]) > :not(:last-child),
+html.light .settings-theme-scope [class~="divide-[#222d34]"]:not([class*="light:divide-"]) > :not(:last-child),
+html.light .settings-theme-scope [class~="divide-[#2a3942]"]:not([class*="light:divide-"]) > :not(:last-child),
+html.light .settings-theme-scope [class*="divide-[#374248]"]:not([class*="light:divide-"]) > :not(:last-child) {
+  border-color: #e2e8f0;
+}
+

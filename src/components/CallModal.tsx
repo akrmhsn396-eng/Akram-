@@ -19,9 +19,10 @@ import {
 } from 'lucide-react';
 
 export const CallModal: React.FC = () => {
-  const { callSession, answerCall, endCall, toggleMute, toggleVideo, userProfile } = useChat();
+  const { callSession, answerCall, endCall, toggleMute, toggleVideo, userProfile, appPreferences } = useChat();
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
   const [hasMediaPermission, setHasMediaPermission] = useState<boolean | null>(null);
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
   const [callDuration, setCallDuration] = useState<number>(0);
@@ -54,24 +55,36 @@ export const CallModal: React.FC = () => {
     };
   }, [callSession?.connectedAt]);
 
-  // Request actual camera and microphone media streams
+  const isCallActive = Boolean(callSession?.isActive);
+  const callType = callSession?.type;
+  const isIncomingCall = Boolean(callSession?.isIncoming);
+
+  // Request actual camera and microphone media streams without restarting on mute/video toggles
   const setupMedia = useCallback(async () => {
-    if (!callSession || callSession.isIncoming) return;
+    if (!isCallActive || isIncomingCall || !callType) return;
 
     try {
       if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-        // Stop any previous tracks before re-requesting
         if (localStreamRef.current) {
           localStreamRef.current.getTracks().forEach(t => t.stop());
+        }
+        if (audioCtxRef.current) {
+          audioCtxRef.current.close().catch(() => {});
+          audioCtxRef.current = null;
+        }
+        if (animationFrameRef.current) {
+          cancelAnimationFrame(animationFrameRef.current);
+          animationFrameRef.current = null;
         }
 
         const stream = await navigator.mediaDevices.getUserMedia({
           video:
-            callSession.type === 'video'
+            callType === 'video'
               ? {
                   facingMode: { ideal: facingMode },
-                  width: { ideal: 1280 },
-                  height: { ideal: 720 },
+                  width: { ideal: appPreferences.lowDataForCalls ? 640 : 1280 },
+                  height: { ideal: appPreferences.lowDataForCalls ? 360 : 720 },
+                  frameRate: appPreferences.lowDataForCalls ? { ideal: 15, max: 20 } : undefined,
                 }
               : false,
           audio: true,
@@ -80,7 +93,7 @@ export const CallModal: React.FC = () => {
         localStreamRef.current = stream;
         setHasMediaPermission(true);
 
-        if (localVideoRef.current && callSession.type === 'video') {
+        if (localVideoRef.current && callType === 'video') {
           localVideoRef.current.srcObject = stream;
           localVideoRef.current.play().catch(() => {});
         }
@@ -91,6 +104,7 @@ export const CallModal: React.FC = () => {
             window.AudioContext ||
             (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
           const audioCtx = new AudioCtx();
+          audioCtxRef.current = audioCtx;
           const analyser = audioCtx.createAnalyser();
           const microphone = audioCtx.createMediaStreamSource(stream);
           microphone.connect(analyser);
@@ -122,7 +136,7 @@ export const CallModal: React.FC = () => {
       console.warn('Camera/Mic permission fallback:', err);
       setHasMediaPermission(false);
     }
-  }, [callSession, facingMode]);
+  }, [isCallActive, callType, isIncomingCall, facingMode, appPreferences.lowDataForCalls]);
 
   useEffect(() => {
     setupMedia();
@@ -134,6 +148,11 @@ export const CallModal: React.FC = () => {
       }
       if (animationFrameRef.current) {
         cancelAnimationFrame(animationFrameRef.current);
+        animationFrameRef.current = null;
+      }
+      if (audioCtxRef.current) {
+        audioCtxRef.current.close().catch(() => {});
+        audioCtxRef.current = null;
       }
     };
   }, [setupMedia]);
@@ -320,7 +339,7 @@ export const CallModal: React.FC = () => {
                           muted
                           className={`w-full h-full object-cover ${
                             facingMode === 'user' ? 'transform -scale-x-100' : ''
-                          }`}
+                          } ${appPreferences.privacyCameraEffects ? 'brightness-105 contrast-105 saturate-110' : ''}`}
                         />
                       ) : (
                         /* Simulated Local Video Feed when Camera is off or denied */
@@ -351,8 +370,15 @@ export const CallModal: React.FC = () => {
                         {isMuted && <MicOff className="w-3 h-3 text-rose-500" />}
                       </div>
 
-                      <div className="absolute bottom-3 right-3 text-[10px] text-[#8696a0] bg-black/60 px-2 py-0.5 rounded backdrop-blur-md">
-                        {hasMediaPermission ? 'كاميرا حية مباشرة' : 'الكاميرا متوقفة'}
+                      <div className="absolute bottom-3 right-3 text-[10px] text-[#8696a0] bg-black/60 px-2 py-0.5 rounded backdrop-blur-md flex items-center gap-1">
+                        {appPreferences.privacyCameraEffects && <Sparkles className="w-2.5 h-2.5 text-[#00a884]" />}
+                        <span>
+                          {hasMediaPermission
+                            ? appPreferences.lowDataForCalls
+                              ? 'كاميرا موفّرة للبيانات'
+                              : 'كاميرا حية مباشرة'
+                            : 'الكاميرا متوقفة'}
+                        </span>
                       </div>
                     </div>
                   </div>
@@ -388,7 +414,7 @@ export const CallModal: React.FC = () => {
                             muted
                             className={`w-full h-full object-cover ${
                               facingMode === 'user' ? 'transform -scale-x-100' : ''
-                            }`}
+                            } ${appPreferences.privacyCameraEffects ? 'brightness-105 contrast-105 saturate-110' : ''}`}
                           />
                         ) : (
                           <div className="flex flex-col items-center justify-center text-center">
@@ -419,7 +445,7 @@ export const CallModal: React.FC = () => {
                             muted
                             className={`w-full h-full object-cover ${
                               facingMode === 'user' ? 'transform -scale-x-100' : ''
-                            }`}
+                            } ${appPreferences.privacyCameraEffects ? 'brightness-105 contrast-105 saturate-110' : ''}`}
                           />
                         ) : (
                           <div className="w-full h-full flex flex-col items-center justify-center bg-[#202c33] text-center p-2 text-white">

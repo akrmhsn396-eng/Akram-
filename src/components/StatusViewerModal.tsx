@@ -32,29 +32,49 @@ export const StatusViewerModal: React.FC = () => {
   const [showViewersDrawer, setShowViewersDrawer] = useState(false);
   const [replyText, setReplyText] = useState('');
   const [replySuccessToast, setReplySuccessToast] = useState<string | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
 
   const currentStory = activeStoryIndex !== null ? stories[activeStoryIndex] : null;
   const currentStoryId = currentStory?.id;
-  const isMyStory = currentStory?.contactId === userProfile.id;
+  const isMyStory = Boolean(
+    currentStory &&
+      (currentStory.contactId === userProfile.id ||
+        (userProfile.uid && currentStory.contactId === userProfile.uid))
+  );
+  const isVideoStory = Boolean(currentStory?.mediaType === 'video' || currentStory?.videoUrl);
 
   // Mark viewed once when story opens without re-render loop
   useEffect(() => {
     if (currentStoryId) {
       markStoryViewed(currentStoryId);
+      setProgress(0);
     }
   }, [currentStoryId, markStoryViewed]);
 
-  // Story progress timer (pauses when user holds down or opens viewers drawer)
+  // Sync HTMLVideoElement play/pause state with viewer pause/drawer
   useEffect(() => {
-    if (activeStoryIndex === null || isPaused || showViewersDrawer) {
+    const vid = videoRef.current;
+    if (!vid) return;
+    if (isPaused || showViewersDrawer) {
+      vid.pause();
+    } else {
+      vid.play().catch(() => undefined);
+    }
+  }, [isPaused, showViewersDrawer, currentStoryId]);
+
+  // Story progress timer for non-video stories (video stories drive progress via onTimeUpdate/onEnded)
+  const storyDurationSec = currentStory?.videoDuration || 5;
+  useEffect(() => {
+    if (activeStoryIndex === null || isPaused || showViewersDrawer || isVideoStory) {
       return;
     }
 
-    setProgress(0);
-    const step = 2; // 5 seconds per story
+    const totalMs = Math.max(3000, storyDurationSec * 1000);
+    const tickMs = 100;
+    const step = (100 * tickMs) / totalMs;
     const interval = setInterval(() => {
       setProgress(prev => {
-        if (prev >= 100) {
+        if (prev + step >= 100) {
           if (activeStoryIndex < stories.length - 1) {
             setActiveStoryIndex(activeStoryIndex + 1);
           } else {
@@ -64,10 +84,10 @@ export const StatusViewerModal: React.FC = () => {
         }
         return prev + step;
       });
-    }, 100);
+    }, tickMs);
 
     return () => clearInterval(interval);
-  }, [activeStoryIndex, stories.length, setActiveStoryIndex, isPaused, showViewersDrawer]);
+  }, [activeStoryIndex, stories.length, setActiveStoryIndex, isPaused, showViewersDrawer, isVideoStory, storyDurationSec]);
 
   if (!currentStory) return null;
 
@@ -195,11 +215,18 @@ export const StatusViewerModal: React.FC = () => {
           {currentStory.mediaType === 'video' || currentStory.videoUrl ? (
             <div className="relative w-full h-full flex flex-col items-center justify-center">
               <video
+                ref={videoRef}
                 src={currentStory.videoUrl}
                 autoPlay
                 playsInline
                 muted={false}
                 className="max-h-[65vh] w-full object-contain rounded-2xl shadow-2xl bg-black"
+                onTimeUpdate={e => {
+                  const vid = e.currentTarget;
+                  if (vid.duration > 0) {
+                    setProgress(Math.min(100, (vid.currentTime / vid.duration) * 100));
+                  }
+                }}
                 onEnded={handleNext}
               />
               {currentStory.text && (

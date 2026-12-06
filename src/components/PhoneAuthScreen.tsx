@@ -55,7 +55,9 @@ export const PhoneAuthScreen: React.FC = () => {
   const {
     userProfile,
     firebaseUser,
+    isCloudRegistered,
     isAuthScreenOpen,
+    setIsAuthScreenOpen,
     completePhoneAuth,
     logoutAuth,
   } = useChat();
@@ -83,7 +85,13 @@ export const PhoneAuthScreen: React.FC = () => {
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [cooldownSeconds, setCooldownSeconds] = useState(0);
 
-  // Sync display name if user logged in via Google
+  // Sync display name when opening auth screen or when user logged in via Google
+  useEffect(() => {
+    if (isAuthScreenOpen && userProfile.name) {
+      setDisplayName(userProfile.name);
+    }
+  }, [isAuthScreenOpen, userProfile.name]);
+
   useEffect(() => {
     if (firebaseUser?.displayName && (!displayName || displayName === 'مستخدم واتساب أكرم')) {
       setDisplayName(firebaseUser.displayName);
@@ -436,6 +444,25 @@ export const PhoneAuthScreen: React.FC = () => {
     <div className="fixed inset-0 z-40 bg-[#0b141a] bg-[radial-gradient(ellipse_at_top,_rgba(0,168,132,0.14),_transparent_55%)] text-[#e9edef] overflow-y-auto safe-pt safe-pb select-none">
       <div className="min-h-full w-full flex items-center justify-center px-4 py-7 sm:p-6">
         <div className="w-full max-w-[420px] bg-[#111b21]/95 backdrop-blur-md border border-[#222d34] rounded-3xl p-5 sm:p-7 shadow-[0_24px_60px_rgba(0,0,0,0.55)]">
+          {/* Cancel / Return button when opened from Settings/Profile by an already-registered user */}
+          {isCloudRegistered && (
+            <div className="flex items-center justify-start mb-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setStep('phone');
+                  setErrorMsg(null);
+                  setStatusMsg(null);
+                  setIsAuthScreenOpen(false);
+                }}
+                className="inline-flex items-center gap-1.5 text-xs text-[#8696a0] hover:text-[#e9edef] px-2.5 py-1.5 rounded-xl hover:bg-[#182229] transition-colors"
+              >
+                <ArrowRight className="w-4 h-4" />
+                <span>رجوع / إلغاء</span>
+              </button>
+            </div>
+          )}
+
           {/* Brand Header */}
           <div className="flex flex-col items-center text-center mb-5">
             <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-[#00a884]/25 to-[#005c4b]/20 border border-[#00a884]/40 flex items-center justify-center text-[#00a884] mb-3.5 shadow-lg shadow-[#00a884]/10">

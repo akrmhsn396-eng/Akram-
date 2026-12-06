@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useChat } from '../context/ChatContext';
 import {
   X,
@@ -48,6 +48,7 @@ export const OverflowMenuModals: React.FC = () => {
     updateEventRsvp,
     deleteEvent,
     sendMessageToContact,
+    appPreferences,
   } = useChat();
 
   // New Group state
@@ -78,6 +79,13 @@ export const OverflowMenuModals: React.FC = () => {
   const [draftPrivacy, setDraftPrivacy] = useState<StatusPrivacyConfig>(statusPrivacy);
   const [privacySavedNotice, setPrivacySavedNotice] = useState(false);
 
+  useEffect(() => {
+    if (activeFeatureSheet === 'status-privacy') {
+      setDraftPrivacy(statusPrivacy);
+      setPrivacySavedNotice(false);
+    }
+  }, [activeFeatureSheet, statusPrivacy]);
+
   // Events state
   const [eventTitle, setEventTitle] = useState('');
   const [eventDateTime, setEventDateTime] = useState('');
@@ -87,8 +95,14 @@ export const OverflowMenuModals: React.FC = () => {
   const [eventNotice, setEventNotice] = useState<string | null>(null);
 
   const directContacts = useMemo(
-    () => contacts.filter(c => !c.isGroup && !c.id.startsWith('group_')),
-    [contacts]
+    () =>
+      contacts.filter(
+        c =>
+          !c.isGroup &&
+          !c.id.startsWith('group_') &&
+          !appPreferences.blockedContactIds.includes(c.id)
+      ),
+    [contacts, appPreferences.blockedContactIds]
   );
 
   const groupContacts = useMemo(
@@ -112,12 +126,15 @@ export const OverflowMenuModals: React.FC = () => {
       if (!contact) continue;
       for (const m of list) {
         if (!m.isDeleted && starredMessageIds.includes(m.id)) {
+          const isMine =
+            m.senderId === userProfile.id ||
+            Boolean(userProfile.uid && m.senderId === userProfile.uid);
           entries.push({
             contactId: cid,
             contactName: contact.name,
             contactAvatar: contact.avatar,
             msgId: m.id,
-            senderName: m.senderId === userProfile.id ? 'أنت' : contact.name,
+            senderName: isMine ? 'أنت' : contact.name,
             content: m.content,
             timestamp: m.timestamp,
           });
@@ -125,7 +142,7 @@ export const OverflowMenuModals: React.FC = () => {
       }
     }
     return entries.sort((a, b) => b.timestamp - a.timestamp);
-  }, [messages, contacts, starredMessageIds, userProfile.id]);
+  }, [messages, contacts, starredMessageIds, userProfile.id, userProfile.uid]);
 
   if (!activeFeatureSheet) return null;
 
@@ -161,7 +178,7 @@ export const OverflowMenuModals: React.FC = () => {
     >
       <div
         onClick={e => e.stopPropagation()}
-        className="w-full max-w-md bg-[#202c33] rounded-2xl border border-[#313d45] shadow-2xl text-[#e9edef] max-h-[88dvh] flex flex-col overflow-hidden"
+        className="settings-theme-scope w-full max-w-md bg-[#202c33] rounded-2xl border border-[#313d45] shadow-2xl text-[#e9edef] max-h-[88dvh] flex flex-col overflow-hidden"
       >
         {/* Modal Header */}
         <div className="px-5 py-4 flex items-center justify-between border-b border-[#2a3942] bg-[#182229]">
@@ -908,7 +925,9 @@ export const OverflowMenuModals: React.FC = () => {
                       className="w-full bg-[#111b21] border border-[#2a3942] rounded-xl px-3 py-2 text-xs text-[#e9edef] focus:outline-none focus:border-[#00a884]"
                     >
                       <option value="">حفظ في قائمة المناسبات فقط</option>
-                      {contacts.map(c => (
+                      {contacts
+                        .filter(c => !appPreferences.blockedContactIds.includes(c.id))
+                        .map(c => (
                         <option key={c.id} value={c.id}>
                           {c.name}
                         </option>

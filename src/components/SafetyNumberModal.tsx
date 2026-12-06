@@ -1,7 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useChat } from '../context/ChatContext';
 import {
-  Lock,
   X,
   QrCode,
   CheckCircle,
@@ -18,20 +17,30 @@ export const SafetyNumberModal: React.FC = () => {
   const [isVerified, setIsVerified] = useState(false);
   const [activeTab, setActiveTab] = useState<'qr' | 'digits'>('qr');
 
+  useEffect(() => {
+    setIsVerified(false);
+    setCopied(false);
+  }, [selectedContactForSafety?.id, isSafetyModalOpen]);
+
   if (!isSafetyModalOpen || !selectedContactForSafety) return null;
 
   const contact = selectedContactForSafety;
-  const isSelf = contact.id === userProfile.id;
+  const isSelf =
+    contact.id === userProfile.id || Boolean(userProfile.uid && contact.id === userProfile.uid);
   const safetyNumber = contact.safetyNumber;
   const qrMatrix = cryptoService.generateQrMatrix(safetyNumber);
 
   // Group 60 digits into 4 rows of 3 blocks (each block is 5 digits)
   const blocks = safetyNumber.split(' ');
 
-  const handleCopy = () => {
-    navigator.clipboard.writeText(safetyNumber.replace(/\s+/g, ''));
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(safetyNumber.replace(/\s+/g, ''));
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // ignore clipboard errors in restricted contexts
+    }
   };
 
   const handleConfirmMatch = () => {
@@ -40,7 +49,7 @@ export const SafetyNumberModal: React.FC = () => {
 
   return (
     <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 select-none animate-in fade-in duration-150">
-      <div className="w-full max-w-md bg-[#222e35] rounded-3xl p-6 border border-[#374248] shadow-2xl text-slate-100 flex flex-col max-h-[90vh] overflow-y-auto">
+      <div className="settings-theme-scope w-full max-w-md bg-[#222e35] rounded-3xl p-6 border border-[#374248] shadow-2xl text-slate-100 flex flex-col max-h-[90vh] overflow-y-auto">
         {/* Header */}
         <div className="flex items-center justify-between pb-3 border-b border-[#374248]">
           <div className="flex items-center gap-2">
@@ -66,7 +75,14 @@ export const SafetyNumberModal: React.FC = () => {
           />
           <div className="min-w-0">
             <h3 className="text-sm font-semibold text-[#e9edef] truncate">{contact.name}</h3>
-            <span className="text-xs text-[#8696a0] font-mono">{contact.phone}</span>
+            <div className="flex flex-wrap items-center gap-2 mt-0.5">
+              <span className="text-xs text-[#8696a0] font-mono" dir="ltr">{contact.phone}</span>
+              {(contact.username || (isSelf && userProfile.username)) && (
+                <span className="text-[11px] font-mono text-[#00a884]" dir="ltr">
+                  @{contact.username || userProfile.username}
+                </span>
+              )}
+            </div>
           </div>
         </div>
 

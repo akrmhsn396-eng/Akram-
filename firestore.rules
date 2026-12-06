@@ -224,6 +224,7 @@ service cloud.firestore {
           'ciphertext',
           'iv',
           'algorithm',
+          'audioDuration',
           'isEncrypted',
           'isDeleted',
           'createdAt',

@@ -57,8 +57,33 @@ interface ServerUserRecord {
   about: string;
   safetyNumber: string;
   status: 'online' | 'offline';
+  username?: string;
+  email?: string;
+  avatar?: string;
   createdAt: number;
   updatedAt: number;
+}
+
+function sanitizeAvatarDataUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 120_000) return undefined;
+  if (
+    trimmed.startsWith('data:image/jpeg;base64,') ||
+    trimmed.startsWith('data:image/png;base64,') ||
+    trimmed.startsWith('data:image/webp;base64,') ||
+    trimmed.startsWith('data:image/svg+xml;utf8,')
+  ) {
+    return trimmed;
+  }
+  return undefined;
+}
+
+function sanitizeEmail(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim().slice(0, 120);
+  if (!trimmed) return '';
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed) ? trimmed : undefined;
 }
 
 interface ServerContactRecord {
@@ -95,6 +120,7 @@ interface ServerChatRecord {
   lastMessageText: string;
   lastSenderUid: string;
   updatedAt: number;
+  hiddenFor?: string[];
   messages: ServerMessageRecord[];
 }
 
@@ -662,6 +688,18 @@ export function createApiApp(): Express {
     const rawAbout = typeof req.body?.about === 'string' ? req.body.about.trim().slice(0, 200) : '';
     const rawSafety =
       typeof req.body?.safetyNumber === 'string' ? req.body.safetyNumber.trim().slice(0, 120) : '';
+    const rawStatus =
+      req.body?.status === 'online' || req.body?.status === 'offline' ? req.body.status : undefined;
+    const rawUsername =
+      typeof req.body?.username === 'string'
+        ? req.body.username.trim().toLowerCase().slice(0, 30)
+        : undefined;
+    const validUsername =
+      rawUsername && /^[a-z0-9._]{3,30}$/.test(rawUsername) && !rawUsername.startsWith('.') && !rawUsername.endsWith('.') && !rawUsername.includes('..')
+        ? rawUsername
+        : undefined;
+    const validEmail = sanitizeEmail(req.body?.email);
+    const validAvatar = sanitizeAvatarDataUrl(req.body?.avatar);
 
     const existing = appStore.users[uid];
     const user: ServerUserRecord = {
@@ -673,7 +711,10 @@ export function createApiApp(): Express {
         rawSafety ||
         existing?.safetyNumber ||
         '39481 02938 48192 84920 18293 84729 45920 18239 88301 92845 10293 84719',
-      status: existing?.status || 'online',
+      status: rawStatus || existing?.status || 'online',
+      username: validUsername ?? existing?.username,
+      email: validEmail !== undefined ? (validEmail || undefined) : existing?.email,
+      avatar: validAvatar ?? existing?.avatar,
       createdAt: existing?.createdAt || now,
       updatedAt: now,
     };
@@ -715,6 +756,31 @@ export function createApiApp(): Express {
     }
     if (typeof req.body?.safetyNumber === 'string' && req.body.safetyNumber.trim().length >= 10) {
       existing.safetyNumber = req.body.safetyNumber.trim().slice(0, 120);
+    }
+    if (typeof req.body?.username === 'string') {
+      const cleanedUsername = req.body.username.trim().toLowerCase().slice(0, 30);
+      if (!cleanedUsername) {
+        existing.username = undefined;
+      } else if (
+        /^[a-z0-9._]{3,30}$/.test(cleanedUsername) &&
+        !cleanedUsername.startsWith('.') &&
+        !cleanedUsername.endsWith('.') &&
+        !cleanedUsername.includes('..')
+      ) {
+        existing.username = cleanedUsername;
+      }
+    }
+    if (req.body?.email !== undefined) {
+      const nextEmail = sanitizeEmail(req.body.email);
+      if (nextEmail !== undefined) {
+        existing.email = nextEmail || undefined;
+      }
+    }
+    if (req.body?.avatar !== undefined) {
+      const nextAvatar = sanitizeAvatarDataUrl(req.body.avatar);
+      if (nextAvatar) {
+        existing.avatar = nextAvatar;
+      }
     }
     existing.updatedAt = Date.now();
     appStore.users[uid] = existing;
@@ -780,6 +846,8 @@ export function createApiApp(): Express {
         updatedAt: now,
         messages: [],
       };
+    } else if (Array.isArray(appStore.chats[chatId].hiddenFor)) {
+      appStore.chats[chatId].hiddenFor = appStore.chats[chatId].hiddenFor.filter(u => u !== myUid);
     }
 
     const alias =
@@ -812,6 +880,8 @@ export function createApiApp(): Express {
         phone: targetUser.phone,
         displayName: alias || targetUser.displayName,
         about: targetUser.about,
+        avatar: targetUser.avatar,
+        username: targetUser.username,
         safetyNumber: targetUser.safetyNumber,
         isOnline: targetUser.status === 'online',
       },
@@ -832,6 +902,13 @@ export function createApiApp(): Express {
     appStore.contacts[myUid] = (appStore.contacts[myUid] || []).filter(
       c => c.contactUid !== targetUid
     );
+    const chatId = deterministicChatId(myUid, targetUid);
+    const existingChat = appStore.chats[chatId];
+    if (existingChat) {
+      const hidden = new Set(existingChat.hiddenFor || []);
+      hidden.add(myUid);
+      existingChat.hiddenFor = Array.from(hidden);
+    }
     persistStore();
     res.json({ success: true });
   });
@@ -873,6 +950,8 @@ export function createApiApp(): Express {
         displayName: string;
         phone: string;
         about: string;
+        avatar?: string;
+        username?: string;
         safetyNumber: string;
         isOnline: boolean;
       }
@@ -887,6 +966,8 @@ export function createApiApp(): Express {
         displayName: entry.alias || target.displayName,
         phone: target.phone,
         about: target.about,
+        avatar: target.avatar,
+        username: target.username,
         safetyNumber: target.safetyNumber,
         isOnline: target.status === 'online',
       });
@@ -895,6 +976,7 @@ export function createApiApp(): Express {
     const messagesByContact: Record<string, ServerMessageRecord[]> = {};
     for (const chat of Object.values(appStore.chats)) {
       if (chat.participantA !== myUid && chat.participantB !== myUid) continue;
+      if (Array.isArray(chat.hiddenFor) && chat.hiddenFor.includes(myUid)) continue;
       const otherUid = chat.participantA === myUid ? chat.participantB : chat.participantA;
       const otherUser = appStore.users[otherUid];
       if (!otherUser) continue;
@@ -906,6 +988,8 @@ export function createApiApp(): Express {
           displayName: otherUser.displayName,
           phone: otherUser.phone,
           about: otherUser.about,
+          avatar: otherUser.avatar,
+          username: otherUser.username,
           safetyNumber: otherUser.safetyNumber,
           isOnline: otherUser.status === 'online',
         });
@@ -978,12 +1062,43 @@ export function createApiApp(): Express {
     if (chat.messages.length > 300) {
       chat.messages = chat.messages.slice(-300);
     }
+    chat.hiddenFor = [];
     chat.lastMessageText = rawContent.slice(0, 500);
     chat.lastSenderUid = myUid;
     chat.updatedAt = message.timestamp;
     persistStore();
 
     res.json({ success: true, message });
+  });
+
+  // Mark incoming messages as read inside a verified chat
+  app.post('/api/chats/:chatId/read', (req, res) => {
+    const token = extractBearerToken(req);
+    const payload = token ? verifySessionToken(token) : null;
+    if (!payload) {
+      res.status(401).json({ success: false });
+      return;
+    }
+
+    const myUid = uidForPhone(payload.sub);
+    const chatId = String(req.params.chatId || '');
+    const chat = appStore.chats[chatId];
+    if (!chat || (chat.participantA !== myUid && chat.participantB !== myUid)) {
+      res.status(404).json({ success: false });
+      return;
+    }
+
+    let changed = 0;
+    for (const msg of chat.messages) {
+      if (msg.receiverId === myUid && msg.status !== 'read') {
+        msg.status = 'read';
+        changed += 1;
+      }
+    }
+    if (changed > 0) {
+      persistStore();
+    }
+    res.json({ success: true, updatedCount: changed });
   });
 
   // Delete message for everyone

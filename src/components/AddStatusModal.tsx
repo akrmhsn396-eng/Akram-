@@ -25,8 +25,20 @@ export const AddStatusModal: React.FC = () => {
 
   if (!isAddStatusModalOpen) return null;
 
+  const closeAndReset = () => {
+    if (mediaType === 'video' && mediaUrl.startsWith('blob:')) {
+      URL.revokeObjectURL(mediaUrl);
+    }
+    setText('');
+    setMediaUrl('');
+    setMediaError(null);
+    setMediaType('text');
+    setIsAddStatusModalOpen(false);
+  };
+
   const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     if (!file.type.startsWith('image/')) {
       setMediaError('يرجى اختيار ملف صورة صالح.');
@@ -35,10 +47,31 @@ export const AddStatusModal: React.FC = () => {
 
     const reader = new FileReader();
     reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setMediaUrl(reader.result);
+      if (typeof reader.result !== 'string') return;
+      const img = new Image();
+      img.onload = () => {
+        const maxDim = 1280;
+        const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          setMediaUrl(reader.result as string);
+          setMediaError(null);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, w, h);
+        setMediaUrl(canvas.toDataURL('image/jpeg', 0.82));
         setMediaError(null);
-      }
+      };
+      img.onerror = () => {
+        setMediaUrl(reader.result as string);
+        setMediaError(null);
+      };
+      img.src = reader.result;
     };
     reader.onerror = () => setMediaError('تعذر قراءة الصورة المختارة.');
     reader.readAsDataURL(file);
@@ -103,7 +136,7 @@ export const AddStatusModal: React.FC = () => {
 
   return (
     <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 select-none animate-in fade-in duration-150">
-      <div className="w-full max-w-md bg-[#222e35] rounded-3xl p-5 border border-[#374248] shadow-2xl text-slate-100 flex flex-col max-h-[90vh] overflow-y-auto">
+      <div className="settings-theme-scope w-full max-w-md bg-[#222e35] rounded-3xl p-5 border border-[#374248] shadow-2xl text-slate-100 flex flex-col max-h-[90vh] overflow-y-auto">
         {/* Header */}
         <div className="flex items-center justify-between pb-3 border-b border-[#374248]">
           <h2 className="text-base font-bold text-[#e9edef] flex items-center gap-2">
@@ -111,7 +144,7 @@ export const AddStatusModal: React.FC = () => {
             إضافة حالة جديدة (صور أو فيديو حتى 3 دقائق)
           </h2>
           <button
-            onClick={() => setIsAddStatusModalOpen(false)}
+            onClick={closeAndReset}
             className="p-1.5 text-[#8696a0] hover:text-[#d1d7db] rounded-full"
           >
             <X className="w-5 h-5" />
@@ -299,7 +332,7 @@ export const AddStatusModal: React.FC = () => {
           <div className="flex items-center justify-end gap-2 pt-2">
             <button
               type="button"
-              onClick={() => setIsAddStatusModalOpen(false)}
+              onClick={closeAndReset}
               className="px-4 py-2 text-xs text-[#8696a0] hover:text-[#d1d7db] transition-colors"
             >
               إلغاء

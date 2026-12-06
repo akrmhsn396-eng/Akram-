@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 
 export const MessageInput: React.FC = () => {
-  const { sendMessage, activeContact, appPreferences, toggleBlockContact } = useChat();
+  const { sendMessage, activeContact, appPreferences, toggleBlockContact, theme } = useChat();
   const [inputText, setInputText] = useState('');
   const [isEmojiPickerOpen, setIsEmojiPickerOpen] = useState(false);
   const [isAttachMenuOpen, setIsAttachMenuOpen] = useState(false);
@@ -72,12 +72,37 @@ export const MessageInput: React.FC = () => {
     e.target.value = '';
     if (!file || !file.type.startsWith('image/')) return;
 
+    const isHd = appPreferences.mediaUploadQuality === 'hd';
+    const maxDim = isHd ? 1440 : 960;
+    const quality = isHd ? 0.85 : 0.72;
+
     const reader = new FileReader();
     reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        sendMessage(file.name, 'image', reader.result);
+      if (typeof reader.result !== 'string') return;
+      const img = new Image();
+      img.onload = () => {
+        const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          sendMessage(file.name, 'image', reader.result as string);
+          setIsAttachMenuOpen(false);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, w, h);
+        const compressed = canvas.toDataURL('image/jpeg', quality);
+        sendMessage(file.name, 'image', compressed);
         setIsAttachMenuOpen(false);
-      }
+      };
+      img.onerror = () => {
+        sendMessage(file.name, 'image', reader.result as string);
+        setIsAttachMenuOpen(false);
+      };
+      img.src = reader.result;
     };
     reader.readAsDataURL(file);
   };
@@ -102,10 +127,16 @@ export const MessageInput: React.FC = () => {
   const isContactBlocked =
     !activeContact.isGroup && appPreferences.blockedContactIds.includes(activeContact.id);
 
+  const isLight = theme === 'light';
+
   if (isContactBlocked) {
     return (
-      <div className="bg-[#202c33] p-3 safe-pb border-t border-[#222d34] flex items-center justify-between gap-3 select-none">
-        <div className="flex items-center gap-2 text-xs text-[#aebac1]">
+      <div
+        className={`p-3 safe-pb border-t flex items-center justify-between gap-3 select-none ${
+          isLight ? 'bg-[#f0f2f5] border-slate-200' : 'bg-[#202c33] border-[#222d34]'
+        }`}
+      >
+        <div className={`flex items-center gap-2 text-xs ${isLight ? 'text-slate-600' : 'text-[#aebac1]'}`}>
           <Ban className="w-4 h-4 text-rose-400 shrink-0" />
           <span>لقد قمت بحظر جهة الاتصال هذه.</span>
         </div>
@@ -121,7 +152,21 @@ export const MessageInput: React.FC = () => {
   }
 
   return (
-    <div className="bg-[#202c33] dark:bg-[#202c33] p-3 safe-pb border-t border-[#222d34] relative select-none">
+    <div
+      className={`p-3 safe-pb border-t relative select-none ${
+        isLight ? 'bg-[#f0f2f5] border-slate-200' : 'bg-[#202c33] border-[#222d34]'
+      }`}
+    >
+      {(isEmojiPickerOpen || isAttachMenuOpen) && (
+        <div
+          className="fixed inset-0 z-20"
+          onClick={() => {
+            setIsEmojiPickerOpen(false);
+            setIsAttachMenuOpen(false);
+          }}
+        />
+      )}
+
       {/* Hidden Real File Inputs */}
       <input
         ref={imageInputRef}
@@ -139,7 +184,11 @@ export const MessageInput: React.FC = () => {
 
       {/* Emoji Picker Popover */}
       {isEmojiPickerOpen && (
-        <div className="absolute bottom-16 right-4 p-3 bg-[#233138] rounded-2xl shadow-2xl border border-[#374248] z-30 flex flex-wrap gap-2 max-w-xs animate-in fade-in duration-150">
+        <div
+          className={`absolute bottom-16 right-4 p-3 rounded-2xl shadow-2xl border z-30 flex flex-wrap gap-2 max-w-xs animate-in fade-in duration-150 ${
+            isLight ? 'bg-white border-slate-200' : 'bg-[#233138] border-[#374248]'
+          }`}
+        >
           {emojis.map((emoji, idx) => (
             <button
               key={idx}
@@ -147,7 +196,9 @@ export const MessageInput: React.FC = () => {
                 setInputText(prev => prev + emoji);
                 inputRef.current?.focus();
               }}
-              className="text-xl p-1.5 hover:bg-[#374248] rounded-lg transition-transform active:scale-125"
+              className={`text-xl p-1.5 rounded-lg transition-transform active:scale-125 ${
+                isLight ? 'hover:bg-slate-100' : 'hover:bg-[#374248]'
+              }`}
             >
               {emoji}
             </button>
@@ -157,13 +208,19 @@ export const MessageInput: React.FC = () => {
 
       {/* Attachment Popover */}
       {isAttachMenuOpen && (
-        <div className="absolute bottom-16 right-14 p-2 bg-[#233138] rounded-2xl shadow-2xl border border-[#374248] z-30 flex flex-col gap-1 w-52 text-xs text-[#d1d7db] animate-in fade-in duration-150">
+        <div
+          className={`absolute bottom-16 right-14 p-2 rounded-2xl shadow-2xl border z-30 flex flex-col gap-1 w-52 text-xs animate-in fade-in duration-150 ${
+            isLight ? 'bg-white border-slate-200 text-slate-700' : 'bg-[#233138] border-[#374248] text-[#d1d7db]'
+          }`}
+        >
           <button
             type="button"
             onClick={() => imageInputRef.current?.click()}
-            className="flex items-center gap-2.5 px-3 py-2 hover:bg-[#182229] rounded-lg transition-colors text-right"
+            className={`flex items-center gap-2.5 px-3 py-2 rounded-lg transition-colors text-right ${
+              isLight ? 'hover:bg-slate-100' : 'hover:bg-[#182229]'
+            }`}
           >
-            <div className="w-8 h-8 rounded-full bg-emerald-600/30 text-emerald-400 flex items-center justify-center">
+            <div className="w-8 h-8 rounded-full bg-emerald-600/20 text-emerald-500 flex items-center justify-center">
               <ImageIcon className="w-4 h-4" />
             </div>
             <span>اختيار صورة من الجهاز</span>
@@ -172,9 +229,11 @@ export const MessageInput: React.FC = () => {
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="flex items-center gap-2.5 px-3 py-2 hover:bg-[#182229] rounded-lg transition-colors text-right"
+            className={`flex items-center gap-2.5 px-3 py-2 rounded-lg transition-colors text-right ${
+              isLight ? 'hover:bg-slate-100' : 'hover:bg-[#182229]'
+            }`}
           >
-            <div className="w-8 h-8 rounded-full bg-indigo-600/30 text-indigo-400 flex items-center justify-center">
+            <div className="w-8 h-8 rounded-full bg-indigo-600/20 text-indigo-500 flex items-center justify-center">
               <FileText className="w-4 h-4" />
             </div>
             <span>إرفاق ملف أو مستند</span>
@@ -184,13 +243,17 @@ export const MessageInput: React.FC = () => {
 
       {/* Recording State UI */}
       {isRecording ? (
-        <div className="flex items-center justify-between bg-[#111b21] rounded-2xl px-4 py-2 border border-[#00a884]/40">
+        <div
+          className={`flex items-center justify-between rounded-2xl px-4 py-2 border border-[#00a884]/40 ${
+            isLight ? 'bg-white' : 'bg-[#111b21]'
+          }`}
+        >
           <div className="flex items-center gap-3">
             <span className="w-3 h-3 rounded-full bg-red-500 animate-pulse" />
-            <span className="text-sm font-mono text-[#e9edef] tabular-nums font-semibold">
+            <span className={`text-sm font-mono tabular-nums font-semibold ${isLight ? 'text-slate-900' : 'text-[#e9edef]'}`}>
               {formatSeconds(recordingSeconds)}
             </span>
-            <span className="text-xs text-[#8696a0] flex items-center gap-1">
+            <span className={`text-xs flex items-center gap-1 ${isLight ? 'text-slate-500' : 'text-[#8696a0]'}`}>
               <Lock className="w-3 h-3 text-[#00a884]" />
               جاري تسجيل رسالة صوتية مشفرة...
             </span>
@@ -223,7 +286,9 @@ export const MessageInput: React.FC = () => {
               setIsEmojiPickerOpen(!isEmojiPickerOpen);
               setIsAttachMenuOpen(false);
             }}
-            className="p-2 text-[#8696a0] hover:text-[#d1d7db] transition-colors"
+            className={`p-2 transition-colors ${
+              isLight ? 'text-slate-500 hover:text-slate-900' : 'text-[#8696a0] hover:text-[#d1d7db]'
+            }`}
             title="رموز تعبيرية"
           >
             <Smile className="w-5 h-5" />
@@ -236,7 +301,9 @@ export const MessageInput: React.FC = () => {
               setIsAttachMenuOpen(!isAttachMenuOpen);
               setIsEmojiPickerOpen(false);
             }}
-            className="p-2 text-[#8696a0] hover:text-[#d1d7db] transition-colors"
+            className={`p-2 transition-colors ${
+              isLight ? 'text-slate-500 hover:text-slate-900' : 'text-[#8696a0] hover:text-[#d1d7db]'
+            }`}
             title="إرفاق ملف أو صورة"
           >
             <Paperclip className="w-5 h-5" />
@@ -254,7 +321,11 @@ export const MessageInput: React.FC = () => {
               }
             }}
             placeholder="اكتب رسالة مشفرة بين الطرفين..."
-            className="flex-1 bg-[#2a3942] rounded-xl px-4 py-2.5 text-sm text-[#e9edef] placeholder-[#8696a0] focus:outline-none focus:ring-1 focus:ring-[#00a884]"
+            className={`flex-1 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-1 focus:ring-[#00a884] ${
+              isLight
+                ? 'bg-white text-slate-900 placeholder-slate-400 border border-slate-200'
+                : 'bg-[#2a3942] text-[#e9edef] placeholder-[#8696a0]'
+            }`}
           />
 
           {/* Voice Record / Send Button */}
@@ -270,7 +341,9 @@ export const MessageInput: React.FC = () => {
             <button
               type="button"
               onClick={() => setIsRecording(true)}
-              className="w-10 h-10 rounded-full hover:bg-[#2a3942] text-[#8696a0] hover:text-[#00a884] flex items-center justify-center shrink-0 transition-colors"
+              className={`w-10 h-10 rounded-full hover:text-[#00a884] flex items-center justify-center shrink-0 transition-colors ${
+                isLight ? 'hover:bg-slate-200 text-slate-500' : 'hover:bg-[#2a3942] text-[#8696a0]'
+              }`}
               title="تسجيل رسالة صوتية"
             >
               <Mic className="w-5 h-5" />

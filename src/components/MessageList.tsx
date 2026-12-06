@@ -9,11 +9,12 @@ import {
   Mic,
   Shield,
   Code2,
-  ChevronDown,
   X,
   Trash2,
   Ban,
   Star,
+  Eye,
+  Timer,
 } from 'lucide-react';
 import { ChatMessage } from '../types/chat';
 
@@ -27,15 +28,34 @@ export const MessageList: React.FC = () => {
     starredMessageIds,
     toggleStarMessage,
     appPreferences,
+    theme,
   } = useChat();
   const bottomRef = useRef<HTMLDivElement>(null);
+  const audioIntervalRef = useRef<number | null>(null);
   const [playingAudioId, setPlayingAudioId] = useState<string | null>(null);
   const [audioProgress, setAudioProgress] = useState<Record<string, number>>({});
   const [inspectMessage, setInspectMessage] = useState<ChatMessage | null>(null);
   const [messageToDelete, setMessageToDelete] = useState<ChatMessage | null>(null);
   const [selectedMsgId, setSelectedMsgId] = useState<string | null>(null);
+  const [revealedMediaIds, setRevealedMediaIds] = useState<string[]>([]);
+
+  const isMySender = (senderId?: string | null): boolean =>
+    Boolean(
+      senderId &&
+        (senderId === userProfile.id || (userProfile.uid && senderId === userProfile.uid))
+    );
 
   const contactMessages = activeContact ? messages[activeContact.id] || [] : [];
+
+  // Clean up audio playback interval on unmount or chat switch
+  useEffect(() => {
+    return () => {
+      if (audioIntervalRef.current) {
+        clearInterval(audioIntervalRef.current);
+        audioIntervalRef.current = null;
+      }
+    };
+  }, [activeContact?.id]);
 
   // Scroll to bottom on new message
   useEffect(() => {
@@ -46,6 +66,10 @@ export const MessageList: React.FC = () => {
 
   // Audio note playback simulation
   const togglePlayAudio = (msgId: string, duration: number = 10) => {
+    if (audioIntervalRef.current) {
+      clearInterval(audioIntervalRef.current);
+      audioIntervalRef.current = null;
+    }
     if (playingAudioId === msgId) {
       setPlayingAudioId(null);
       return;
@@ -53,7 +77,7 @@ export const MessageList: React.FC = () => {
 
     setPlayingAudioId(msgId);
     let current = 0;
-    const interval = setInterval(() => {
+    audioIntervalRef.current = window.setInterval(() => {
       current += 0.2;
       setAudioProgress(prev => ({
         ...prev,
@@ -61,7 +85,10 @@ export const MessageList: React.FC = () => {
       }));
 
       if (current >= duration) {
-        clearInterval(interval);
+        if (audioIntervalRef.current) {
+          clearInterval(audioIntervalRef.current);
+          audioIntervalRef.current = null;
+        }
         setPlayingAudioId(null);
         setAudioProgress(prev => ({ ...prev, [msgId]: 0 }));
       }
@@ -82,19 +109,38 @@ export const MessageList: React.FC = () => {
     }
   };
 
+  const isLight = theme === 'light';
   const wallpaperBgClass =
     appPreferences.chatWallpaper === 'emerald'
-      ? 'bg-[#071b18]'
+      ? isLight
+        ? 'bg-emerald-50'
+        : 'bg-[#071b18]'
       : appPreferences.chatWallpaper === 'midnight'
-      ? 'bg-[#0b1322]'
+      ? isLight
+        ? 'bg-slate-100'
+        : 'bg-[#0b1322]'
       : appPreferences.chatWallpaper === 'obsidian'
-      ? 'bg-[#14171c]'
+      ? isLight
+        ? 'bg-zinc-100'
+        : 'bg-[#14171c]'
+      : isLight
+      ? 'whatsapp-chat-bg-light'
       : 'whatsapp-chat-bg-dark';
 
   return (
-    <div className={`flex-1 overflow-y-auto p-4 space-y-3 relative ${wallpaperBgClass}`}>
+    <div
+      onClick={() => setSelectedMsgId(null)}
+      className={`flex-1 overflow-y-auto p-4 space-y-3 relative ${wallpaperBgClass}`}
+    >
       {/* End-to-End Encryption Security Banner */}
-      <div className="max-w-md mx-auto my-3 p-3 bg-[#182229]/90 border border-[#00a884]/30 rounded-xl shadow-lg backdrop-blur-sm text-center">
+      <div
+        onClick={e => e.stopPropagation()}
+        className={`max-w-md mx-auto my-3 p-3 rounded-xl shadow-lg backdrop-blur-sm text-center border ${
+          isLight
+            ? 'bg-white/90 border-emerald-200 text-slate-700'
+            : 'bg-[#182229]/90 border-[#00a884]/30'
+        }`}
+      >
         <div
           onClick={() => openSafetyModal(activeContact || undefined)}
           className="cursor-pointer group flex flex-col items-center gap-1.5"
@@ -103,20 +149,44 @@ export const MessageList: React.FC = () => {
             <Lock className="w-3.5 h-3.5" />
             <span>رسائل هذه المحادثة مشفرة تماماً (End-to-End)</span>
           </div>
-          <p className="text-[11px] text-[#8696a0] group-hover:text-[#d1d7db] transition-colors leading-relaxed">
+          <p
+            className={`text-[11px] transition-colors leading-relaxed ${
+              isLight ? 'text-slate-500 group-hover:text-slate-800' : 'text-[#8696a0] group-hover:text-[#d1d7db]'
+            }`}
+          >
             لا يستطيع أي طرف ثالث، ولا حتى واتساب أكرم، قراءة هذه الرسائل أو الاستماع إليها. انقر للتحقق من رمز الأمان ومطابقة الـ QR.
           </p>
+          {appPreferences.disappearingTimer !== 'off' && (
+            <div className="mt-1 inline-flex items-center gap-1 text-[10px] text-[#00a884] bg-[#00a884]/10 px-2.5 py-0.5 rounded-full">
+              <Timer className="w-3 h-3" />
+              <span>
+                الرسائل ذاتية الاختفاء مفعّلة (
+                {appPreferences.disappearingTimer === '24h'
+                  ? '24 ساعة'
+                  : appPreferences.disappearingTimer === '7d'
+                  ? '7 أيام'
+                  : '90 يوماً'}
+                )
+              </span>
+            </div>
+          )}
         </div>
       </div>
 
       {/* Messages List */}
       {contactMessages.map(msg => {
-        const isMe = msg.senderId === userProfile.id;
+        const isMe = isMySender(msg.senderId);
 
         if (msg.type === 'system') {
           return (
             <div key={msg.id} className="text-center my-3">
-              <span className="text-[11px] text-[#8696a0] bg-[#182229] px-3 py-1.5 rounded-lg border border-[#222d34]">
+              <span
+                className={`text-[11px] px-3 py-1.5 rounded-lg border ${
+                  isLight
+                    ? 'text-slate-600 bg-white/90 border-slate-200 shadow-xs'
+                    : 'text-[#8696a0] bg-[#182229] border-[#222d34]'
+                }`}
+              >
                 {msg.content}
               </span>
             </div>
@@ -132,25 +202,53 @@ export const MessageList: React.FC = () => {
           >
             {/* Bubble Container */}
             <div
-              onClick={() => setSelectedMsgId(prev => (prev === msg.id ? null : msg.id))}
+              onClick={e => {
+                e.stopPropagation();
+                setSelectedMsgId(prev => (prev === msg.id ? null : msg.id));
+              }}
               className={`max-w-[85%] sm:max-w-[70%] md:max-w-[60%] rounded-2xl p-3 shadow-md relative transition-all cursor-pointer ${
                 isMe
-                  ? 'bg-[#005c4b] text-[#e9edef] rounded-br-xs'
+                  ? isLight
+                    ? 'bg-[#d9fdd3] text-slate-900 rounded-br-xs'
+                    : 'bg-[#005c4b] text-[#e9edef] rounded-br-xs'
+                  : isLight
+                  ? 'bg-white text-slate-900 rounded-bl-xs'
                   : 'bg-[#202c33] text-[#e9edef] rounded-bl-xs'
               } ${appPreferences.highContrast ? 'border border-white/25' : ''} ${
                 isSelected ? 'ring-1 ring-[#00a884]/70' : ''
               }`}
             >
               {/* Image attachment if present */}
-              {!msg.isDeleted && msg.type === 'image' && msg.mediaUrl && (
-                <div className="mb-2 rounded-lg overflow-hidden">
-                  <img
-                    src={msg.mediaUrl}
-                    alt="صورة مرفقة"
-                    className="w-full max-h-72 object-cover rounded-lg"
-                  />
-                </div>
-              )}
+              {!msg.isDeleted && msg.type === 'image' && msg.mediaUrl && (() => {
+                const shouldBlur =
+                  !isMe &&
+                  appPreferences.familySafeMedia &&
+                  !revealedMediaIds.includes(msg.id);
+                return (
+                  <div className="mb-2 rounded-lg overflow-hidden relative">
+                    <img
+                      src={msg.mediaUrl}
+                      alt="صورة مرفقة"
+                      className={`w-full max-h-72 object-cover rounded-lg transition-all ${
+                        shouldBlur ? 'blur-xl scale-105 brightness-75' : ''
+                      }`}
+                    />
+                    {shouldBlur && (
+                      <button
+                        type="button"
+                        onClick={e => {
+                          e.stopPropagation();
+                          setRevealedMediaIds(prev => [...prev, msg.id]);
+                        }}
+                        className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-black/45 text-white text-xs font-semibold backdrop-blur-xs"
+                      >
+                        <Eye className="w-5 h-5 text-[#00a884]" />
+                        <span>وسائط محمية · اضغط للعرض</span>
+                      </button>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* Audio Voice Note message */}
               {!msg.isDeleted && msg.type === 'audio' && (
@@ -161,7 +259,11 @@ export const MessageList: React.FC = () => {
                       e.stopPropagation();
                       togglePlayAudio(msg.id, msg.audioDuration || 6);
                     }}
-                    className="w-10 h-10 rounded-full bg-white/20 hover:bg-white/30 flex items-center justify-center text-white shrink-0 transition-transform active:scale-95"
+                    className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-95 ${
+                      isLight
+                        ? 'bg-[#00a884]/15 hover:bg-[#00a884]/25 text-[#008069]'
+                        : 'bg-white/20 hover:bg-white/30 text-white'
+                    }`}
                   >
                     {playingAudioId === msg.id ? (
                       <Pause className="w-5 h-5 fill-current" />
@@ -180,7 +282,13 @@ export const MessageList: React.FC = () => {
                           <div
                             key={i}
                             className={`flex-1 rounded-full transition-colors ${
-                              isPast ? 'bg-[#53bdeb]' : 'bg-white/40'
+                              isPast
+                                ? isLight
+                                  ? 'bg-[#00a884]'
+                                  : 'bg-[#53bdeb]'
+                                : isLight
+                                ? 'bg-slate-300'
+                                : 'bg-white/40'
                             }`}
                             style={{ height: `${h}%` }}
                           />
@@ -309,16 +417,26 @@ export const MessageList: React.FC = () => {
 
       {/* Cryptography Payload Inspector Modal */}
       {inspectMessage && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-lg bg-[#222e35] rounded-2xl p-5 border border-[#374248] shadow-2xl text-slate-100">
-            <div className="flex items-center justify-between pb-3 border-b border-[#374248]">
+        <div
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setInspectMessage(null)}
+        >
+          <div
+            onClick={e => e.stopPropagation()}
+            className={`w-full max-w-lg rounded-2xl p-5 border shadow-2xl ${
+              isLight
+                ? 'bg-white border-slate-200 text-slate-900'
+                : 'bg-[#222e35] border-[#374248] text-slate-100'
+            }`}
+          >
+            <div className={`flex items-center justify-between pb-3 border-b ${isLight ? 'border-slate-200' : 'border-[#374248]'}`}>
               <div className="flex items-center gap-2 text-[#00a884]">
                 <Shield className="w-5 h-5" />
                 <h3 className="text-sm font-bold">بيانات التشفير للرسالة (E2EE Payload)</h3>
               </div>
               <button
                 onClick={() => setInspectMessage(null)}
-                className="p-1 text-[#8696a0] hover:text-[#d1d7db] rounded-lg"
+                className={`p-1 rounded-lg ${isLight ? 'text-slate-500 hover:text-slate-900' : 'text-[#8696a0] hover:text-[#d1d7db]'}`}
               >
                 <X className="w-5 h-5" />
               </button>
@@ -326,35 +444,34 @@ export const MessageList: React.FC = () => {
 
             <div className="mt-4 space-y-3 text-xs">
               <div>
-                <span className="text-[#8696a0] block mb-1">المحتوى النصي المفكوك شفرته:</span>
-                <div className="p-2.5 bg-[#111b21] rounded-lg border border-[#2a3942] text-[#e9edef] font-sans">
+                <span className={`block mb-1 ${isLight ? 'text-slate-500' : 'text-[#8696a0]'}`}>المحتوى النصي المفكوك شفرته:</span>
+                <div className={`p-2.5 rounded-lg border font-sans ${isLight ? 'bg-slate-50 border-slate-200 text-slate-900' : 'bg-[#111b21] border-[#2a3942] text-[#e9edef]'}`}>
                   {inspectMessage.content}
                 </div>
               </div>
 
               <div>
-                <span className="text-[#8696a0] block mb-1">الخوارزمية المستخدمة (Algorithm):</span>
+                <span className={`block mb-1 ${isLight ? 'text-slate-500' : 'text-[#8696a0]'}`}>الخوارزمية المستخدمة (Algorithm):</span>
                 <span className="px-2 py-1 rounded bg-[#00a884]/20 text-[#00a884] font-mono text-[11px]">
                   {inspectMessage.encryptedPayload?.algorithm || 'AES-GCM-256 (Web Crypto)'}
                 </span>
               </div>
 
               <div>
-                <span className="text-[#8696a0] block mb-1">الشفرة المشفرة المخزنة (Ciphertext Base64):</span>
-                <div className="p-2.5 bg-[#111b21] rounded-lg border border-[#2a3942] font-mono text-[11px] text-amber-300 break-all max-h-24 overflow-y-auto">
-                  {inspectMessage.encryptedPayload?.ciphertext ||
-                    'AQEBAQAQ+194hfk294kflq01923481029384819238472918237=='}
+                <span className={`block mb-1 ${isLight ? 'text-slate-500' : 'text-[#8696a0]'}`}>الشفرة المشفرة المخزنة (Ciphertext Base64):</span>
+                <div className={`p-2.5 rounded-lg border font-mono text-[11px] break-all max-h-24 overflow-y-auto ${isLight ? 'bg-slate-50 border-slate-200 text-amber-700' : 'bg-[#111b21] border-[#2a3942] text-amber-300'}`}>
+                  {inspectMessage.encryptedPayload?.ciphertext || 'غير متوفر لهذه الرسالة'}
                 </div>
               </div>
 
               <div>
-                <span className="text-[#8696a0] block mb-1">متجه التهيئة (Initialization Vector - IV):</span>
-                <div className="p-2 bg-[#111b21] rounded-lg border border-[#2a3942] font-mono text-[11px] text-sky-400">
-                  {inspectMessage.encryptedPayload?.iv || '9c8b7a6d5e4f3a2b1c0d'}
+                <span className={`block mb-1 ${isLight ? 'text-slate-500' : 'text-[#8696a0]'}`}>متجه التهيئة (Initialization Vector - IV):</span>
+                <div className={`p-2 rounded-lg border font-mono text-[11px] ${isLight ? 'bg-slate-50 border-slate-200 text-sky-700' : 'bg-[#111b21] border-[#2a3942] text-sky-400'}`}>
+                  {inspectMessage.encryptedPayload?.iv || 'غير متوفر'}
                 </div>
               </div>
 
-              <p className="text-[11px] text-[#8696a0] pt-1">
+              <p className={`text-[11px] pt-1 ${isLight ? 'text-slate-500' : 'text-[#8696a0]'}`}>
                 🔒 تم تشفير هذه الحزمة بواسطة مفتاح التشفير المتماثل المخزن حصرياً في ذاكرة المتصفح للطرفين.
               </p>
             </div>
@@ -370,24 +487,28 @@ export const MessageList: React.FC = () => {
         >
           <div
             onClick={e => e.stopPropagation()}
-            className="w-full max-w-xs bg-[#222e35] rounded-2xl p-5 border border-[#374248] shadow-2xl text-[#e9edef]"
+            className={`w-full max-w-xs rounded-2xl p-5 border shadow-2xl ${
+              isLight ? 'bg-white border-slate-200 text-slate-900' : 'bg-[#222e35] border-[#374248] text-[#e9edef]'
+            }`}
           >
-            <div className="flex items-center gap-2 text-rose-400 mb-2">
+            <div className="flex items-center gap-2 text-rose-500 mb-2">
               <Trash2 className="w-5 h-5 shrink-0" />
               <h3 className="text-sm font-bold">حذف الرسالة؟</h3>
             </div>
-            <p className="text-xs text-[#8696a0] leading-relaxed mb-4">
+            <p className={`text-xs leading-relaxed mb-4 ${isLight ? 'text-slate-600' : 'text-[#8696a0]'}`}>
               اختر طريقة حذف هذه الرسالة من المحادثة:
             </p>
             <div className="flex flex-col gap-2">
-              {messageToDelete.senderId === userProfile.id && !messageToDelete.isDeleted && (
+              {isMySender(messageToDelete.senderId) && !messageToDelete.isDeleted && (
                 <button
                   onClick={() => {
                     deleteMessage(activeContact.id, messageToDelete.id, 'everyone');
                     setMessageToDelete(null);
                     setSelectedMsgId(null);
                   }}
-                  className="w-full py-2.5 px-3 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-300 text-xs font-semibold transition-colors text-center border border-rose-500/30"
+                  className={`w-full py-2.5 px-3 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-xs font-semibold transition-colors text-center border border-rose-500/30 ${
+                    isLight ? 'text-rose-700' : 'text-rose-300'
+                  }`}
                 >
                   حذف لدى الجميع
                 </button>
@@ -398,13 +519,17 @@ export const MessageList: React.FC = () => {
                   setMessageToDelete(null);
                   setSelectedMsgId(null);
                 }}
-                className="w-full py-2.5 px-3 rounded-xl bg-[#2a3942] hover:bg-[#32444f] text-[#e9edef] text-xs font-semibold transition-colors text-center"
+                className={`w-full py-2.5 px-3 rounded-xl text-xs font-semibold transition-colors text-center ${
+                  isLight ? 'bg-slate-100 hover:bg-slate-200 text-slate-900' : 'bg-[#2a3942] hover:bg-[#32444f] text-[#e9edef]'
+                }`}
               >
                 حذف لدي
               </button>
               <button
                 onClick={() => setMessageToDelete(null)}
-                className="w-full py-2 px-3 rounded-xl text-[#8696a0] hover:text-[#d1d7db] text-xs font-medium transition-colors text-center"
+                className={`w-full py-2 px-3 rounded-xl text-xs font-medium transition-colors text-center ${
+                  isLight ? 'text-slate-500 hover:text-slate-900' : 'text-[#8696a0] hover:text-[#d1d7db]'
+                }`}
               >
                 إلغاء
               </button>

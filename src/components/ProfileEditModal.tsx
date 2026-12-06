@@ -9,6 +9,9 @@ import {
   Check,
   RotateCcw,
   ShieldCheck,
+  AtSign,
+  Mail,
+  QrCode,
 } from 'lucide-react';
 
 const AVATAR_COLORS = [
@@ -31,15 +34,22 @@ const BIO_PRESETS = [
 export const ProfileEditModal: React.FC = () => {
   const {
     userProfile,
+    appPreferences,
+    isPhoneVerified,
+    verifiedPhone,
     isProfileModalOpen,
     setIsProfileModalOpen,
+    setIsAuthScreenOpen,
+    openSafetyModal,
     updateUserProfile,
     resetUserProfile,
     createAvatarFromInitials,
   } = useChat();
 
   const [name, setName] = useState(userProfile.name);
-  const [phone, setPhone] = useState(userProfile.phone);
+  const [phone, setPhone] = useState(verifiedPhone || userProfile.phone);
+  const [username, setUsername] = useState(userProfile.username || appPreferences.username || '');
+  const [email, setEmail] = useState(userProfile.email || appPreferences.recoveryEmail || '');
   const [about, setAbout] = useState(userProfile.about);
   const [status, setStatus] = useState<'online' | 'offline'>(userProfile.status);
   const [avatar, setAvatar] = useState(userProfile.avatar);
@@ -49,13 +59,21 @@ export const ProfileEditModal: React.FC = () => {
   useEffect(() => {
     if (isProfileModalOpen) {
       setName(userProfile.name);
-      setPhone(userProfile.phone);
+      setPhone(verifiedPhone || userProfile.phone);
+      setUsername(userProfile.username || appPreferences.username || '');
+      setEmail(userProfile.email || appPreferences.recoveryEmail || '');
       setAbout(userProfile.about);
       setStatus(userProfile.status);
       setAvatar(userProfile.avatar);
       setErrorMsg(null);
     }
-  }, [isProfileModalOpen, userProfile]);
+  }, [
+    isProfileModalOpen,
+    userProfile,
+    verifiedPhone,
+    appPreferences.username,
+    appPreferences.recoveryEmail,
+  ]);
 
   if (!isProfileModalOpen) return null;
 
@@ -111,12 +129,38 @@ export const ProfileEditModal: React.FC = () => {
       return;
     }
 
+    const cleanedUsername = username.trim().toLowerCase();
+    if (cleanedUsername) {
+      if (!/^[a-z0-9._]{3,30}$/.test(cleanedUsername)) {
+        setErrorMsg(
+          'اسم المستخدم يجب أن يكون بين 3 و30 حرفاً (أحرف إنجليزية صغيرة، أرقام، _ أو . فقط).'
+        );
+        return;
+      }
+      if (
+        cleanedUsername.startsWith('.') ||
+        cleanedUsername.endsWith('.') ||
+        cleanedUsername.includes('..')
+      ) {
+        setErrorMsg('لا يمكن أن يبدأ اسم المستخدم أو ينتهي بنقطة أو يحتوي نقطتين متتاليتين.');
+        return;
+      }
+    }
+
+    const cleanedEmail = email.trim();
+    if (cleanedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanedEmail)) {
+      setErrorMsg('يرجى إدخال عنوان بريد إلكتروني صحيح.');
+      return;
+    }
+
     updateUserProfile({
       name: name.trim(),
       phone: phone.trim(),
       about: about.trim() || 'أستخدم واتساب أكرم 🔒',
       status,
       avatar,
+      username: cleanedUsername,
+      email: cleanedEmail,
     });
     setIsProfileModalOpen(false);
   };
@@ -133,21 +177,35 @@ export const ProfileEditModal: React.FC = () => {
     >
       <div
         onClick={e => e.stopPropagation()}
-        className="w-full max-w-md bg-[#222e35] rounded-3xl p-5 sm:p-6 border border-[#374248] shadow-2xl text-[#e9edef] max-h-[92dvh] overflow-y-auto"
+        className="settings-theme-scope w-full max-w-md bg-[#222e35] light:bg-white rounded-3xl p-5 sm:p-6 border border-[#374248] light:border-slate-200 shadow-2xl text-[#e9edef] light:text-slate-900 max-h-[92dvh] overflow-y-auto"
       >
         {/* Header */}
-        <div className="flex items-center justify-between pb-3 border-b border-[#374248]">
+        <div className="flex items-center justify-between pb-3 border-b border-[#374248] light:border-slate-200">
           <div className="flex items-center gap-2">
             <User className="w-5 h-5 text-[#00a884]" />
             <h2 className="text-base font-bold">تعديل الملف الشخصي</h2>
           </div>
-          <button
-            type="button"
-            onClick={() => setIsProfileModalOpen(false)}
-            className="p-1.5 text-[#8696a0] hover:text-[#e9edef] rounded-full transition-colors"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => {
+                setIsProfileModalOpen(false);
+                openSafetyModal();
+              }}
+              className="px-2.5 py-1.5 rounded-xl bg-[#00a884]/15 hover:bg-[#00a884]/25 text-[#00a884] text-[11px] font-semibold flex items-center gap-1 transition-colors"
+              title="عرض رمز الأمان والـ QR"
+            >
+              <QrCode className="w-3.5 h-3.5" />
+              <span>رمز الأمان (QR)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsProfileModalOpen(false)}
+              className="p-1.5 text-[#8696a0] hover:text-[#e9edef] light:hover:text-slate-900 rounded-full transition-colors"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         <form onSubmit={handleSubmit} className="mt-4 space-y-4">
@@ -184,14 +242,14 @@ export const ProfileEditModal: React.FC = () => {
                   type="button"
                   title={`شعار باللون ${c.label}`}
                   onClick={() => setAvatar(createAvatarFromInitials(name || 'أكرم', c.hex))}
-                  className="w-6 h-6 rounded-full border-2 border-white/25 hover:scale-110 transition-transform"
+                  className="w-6 h-6 rounded-full border-2 border-white/25 light:border-slate-300 hover:scale-110 transition-transform"
                   style={{ backgroundColor: c.hex }}
                 />
               ))}
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="text-[11px] text-[#00a884] hover:underline mr-1"
+                className="text-[11px] text-[#00a884] hover:underline mr-1 font-medium"
               >
                 رفع صورة
               </button>
@@ -199,14 +257,14 @@ export const ProfileEditModal: React.FC = () => {
           </div>
 
           {errorMsg && (
-            <div className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/40 text-xs text-rose-300 text-center">
+            <div className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/40 text-xs text-rose-300 light:text-rose-700 text-center font-medium">
               {errorMsg}
             </div>
           )}
 
           {/* Full Name */}
           <div>
-            <label className="text-xs text-[#8696a0] flex items-center gap-1.5 mb-1.5">
+            <label className="text-xs text-[#8696a0] light:text-slate-600 flex items-center gap-1.5 mb-1.5">
               <User className="w-3.5 h-3.5 text-[#00a884]" />
               الاسم الظاهر لجهات الاتصال
             </label>
@@ -217,22 +275,81 @@ export const ProfileEditModal: React.FC = () => {
               value={name}
               onChange={e => setName(e.target.value)}
               placeholder="اكتب اسمك الكامل"
-              className="w-full bg-[#111b21] border border-[#374248] rounded-xl px-3.5 py-2.5 text-sm text-[#e9edef] focus:outline-none focus:border-[#00a884]"
+              className="w-full bg-[#111b21] light:bg-slate-50 border border-[#374248] light:border-slate-300 rounded-xl px-3.5 py-2.5 text-sm text-[#e9edef] light:text-slate-900 focus:outline-none focus:border-[#00a884]"
             />
+          </div>
+
+          {/* Username & Email Row */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="text-xs text-[#8696a0] light:text-slate-600 flex items-center gap-1.5 mb-1.5">
+                <AtSign className="w-3.5 h-3.5 text-[#00a884]" />
+                اسم المستخدم
+              </label>
+              <div
+                className="flex items-center bg-[#111b21] light:bg-slate-50 border border-[#374248] light:border-slate-300 focus-within:border-[#00a884] rounded-xl px-3 py-2.5"
+                dir="ltr"
+              >
+                <span className="text-[#00a884] font-bold text-xs mr-1">@</span>
+                <input
+                  type="text"
+                  maxLength={30}
+                  value={username}
+                  onChange={e => {
+                    setUsername(e.target.value.toLowerCase().replace(/\s+/g, ''));
+                    if (errorMsg) setErrorMsg(null);
+                  }}
+                  placeholder="username"
+                  className="w-full bg-transparent text-xs font-mono text-[#e9edef] light:text-slate-900 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="text-xs text-[#8696a0] light:text-slate-600 flex items-center gap-1.5 mb-1.5">
+                <Mail className="w-3.5 h-3.5 text-[#00a884]" />
+                بريد استعادة الحساب
+              </label>
+              <input
+                type="email"
+                dir="ltr"
+                value={email}
+                onChange={e => {
+                  setEmail(e.target.value);
+                  if (errorMsg) setErrorMsg(null);
+                }}
+                placeholder="name@example.com"
+                className="w-full bg-[#111b21] light:bg-slate-50 border border-[#374248] light:border-slate-300 rounded-xl px-3 py-2.5 text-xs font-mono text-left text-[#e9edef] light:text-slate-900 focus:outline-none focus:border-[#00a884]"
+              />
+            </div>
           </div>
 
           {/* Phone */}
           <div>
-            <label className="text-xs text-[#8696a0] flex items-center justify-between gap-1.5 mb-1.5">
+            <label className="text-xs text-[#8696a0] light:text-slate-600 flex items-center justify-between gap-1.5 mb-1.5">
               <span className="flex items-center gap-1.5">
                 <Phone className="w-3.5 h-3.5 text-[#00a884]" />
                 رقم الهاتف
               </span>
-              {userProfile.isCloudRegistered && (
-                <span className="text-[10px] text-[#00a884] bg-[#00a884]/15 px-2 py-0.5 rounded-full font-medium">
-                  رقم موثّق
-                </span>
-              )}
+              <div className="flex items-center gap-2">
+                {(userProfile.isCloudRegistered || isPhoneVerified) && (
+                  <>
+                    <span className="text-[10px] text-[#00a884] bg-[#00a884]/15 px-2 py-0.5 rounded-full font-semibold">
+                      رقم موثّق
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsProfileModalOpen(false);
+                        setIsAuthScreenOpen(true);
+                      }}
+                      className="text-[11px] text-[#00a884] hover:underline font-semibold"
+                    >
+                      تغيير الرقم
+                    </button>
+                  </>
+                )}
+              </div>
             </label>
             <input
               type="tel"
@@ -246,17 +363,17 @@ export const ProfileEditModal: React.FC = () => {
                 }
               }}
               placeholder="+967 738 766 810"
-              className={`w-full bg-[#111b21] border border-[#374248] rounded-xl px-3.5 py-2.5 text-sm font-mono text-left focus:outline-none ${
+              className={`w-full bg-[#111b21] light:bg-slate-50 border border-[#374248] light:border-slate-300 rounded-xl px-3.5 py-2.5 text-sm font-mono text-left focus:outline-none ${
                 userProfile.isCloudRegistered
-                  ? 'text-[#8696a0] cursor-not-allowed'
-                  : 'text-[#e9edef] focus:border-[#00a884]'
+                  ? 'text-[#8696a0] light:text-slate-500 cursor-not-allowed'
+                  : 'text-[#e9edef] light:text-slate-900 focus:border-[#00a884]'
               }`}
             />
           </div>
 
           {/* About / Bio */}
           <div>
-            <label className="text-xs text-[#8696a0] flex items-center gap-1.5 mb-1.5">
+            <label className="text-xs text-[#8696a0] light:text-slate-600 flex items-center gap-1.5 mb-1.5">
               <FileText className="w-3.5 h-3.5 text-[#00a884]" />
               الحالة النصية (الأخبار)
             </label>
@@ -266,7 +383,7 @@ export const ProfileEditModal: React.FC = () => {
               value={about}
               onChange={e => setAbout(e.target.value)}
               placeholder="اكتب نبذة قصيرة أو حالة..."
-              className="w-full bg-[#111b21] border border-[#374248] rounded-xl px-3.5 py-2 text-xs text-[#e9edef] focus:outline-none focus:border-[#00a884] resize-none"
+              className="w-full bg-[#111b21] light:bg-slate-50 border border-[#374248] light:border-slate-300 rounded-xl px-3.5 py-2 text-xs text-[#e9edef] light:text-slate-900 focus:outline-none focus:border-[#00a884] resize-none"
             />
             <div className="flex flex-wrap gap-1.5 mt-2">
               {BIO_PRESETS.map(preset => (
@@ -274,7 +391,7 @@ export const ProfileEditModal: React.FC = () => {
                   key={preset}
                   type="button"
                   onClick={() => setAbout(preset)}
-                  className="text-[10px] px-2 py-1 rounded-lg bg-[#111b21] hover:bg-[#2a3942] text-[#aebac1] border border-[#2a3942] transition-colors"
+                  className="text-[10px] px-2 py-1 rounded-lg bg-[#111b21] light:bg-slate-100 hover:bg-[#2a3942] light:hover:bg-slate-200 text-[#aebac1] light:text-slate-700 border border-[#2a3942] light:border-slate-200 transition-colors"
                 >
                   {preset}
                 </button>
@@ -283,23 +400,23 @@ export const ProfileEditModal: React.FC = () => {
           </div>
 
           {/* Online Visibility Toggle */}
-          <div className="p-3 rounded-xl bg-[#111b21] border border-[#2a3942] flex items-center justify-between">
+          <div className="p-3 rounded-xl bg-[#111b21] light:bg-slate-50 border border-[#2a3942] light:border-slate-200 flex items-center justify-between">
             <div>
-              <span className="text-xs font-semibold text-[#e9edef] block">حالة الظهور</span>
-              <span className="text-[11px] text-[#8696a0]">
+              <span className="text-xs font-semibold text-[#e9edef] light:text-slate-900 block">حالة الظهور</span>
+              <span className="text-[11px] text-[#8696a0] light:text-slate-500">
                 {status === 'online'
                   ? 'يظهر للآخرين أنك متصل الآن'
                   : 'إخفاء حالة الاتصال (غير متصل)'}
               </span>
             </div>
-            <div className="flex items-center bg-[#202c33] p-1 rounded-lg text-[11px]">
+            <div className="flex items-center bg-[#202c33] light:bg-slate-200 p-1 rounded-lg text-[11px]">
               <button
                 type="button"
                 onClick={() => setStatus('online')}
                 className={`px-2.5 py-1 rounded-md transition-colors ${
                   status === 'online'
                     ? 'bg-[#00a884] text-white font-semibold'
-                    : 'text-[#8696a0]'
+                    : 'text-[#8696a0] light:text-slate-600'
                 }`}
               >
                 متصل
@@ -309,8 +426,8 @@ export const ProfileEditModal: React.FC = () => {
                 onClick={() => setStatus('offline')}
                 className={`px-2.5 py-1 rounded-md transition-colors ${
                   status === 'offline'
-                    ? 'bg-[#374248] text-white font-semibold'
-                    : 'text-[#8696a0]'
+                    ? 'bg-[#374248] light:bg-slate-700 text-white font-semibold'
+                    : 'text-[#8696a0] light:text-slate-600'
                 }`}
               >
                 مخفي
@@ -319,17 +436,17 @@ export const ProfileEditModal: React.FC = () => {
           </div>
 
           {/* Identity Footer Info */}
-          <div className="flex items-center gap-2 text-[11px] text-[#8696a0] px-1">
+          <div className="flex items-center gap-2 text-[11px] text-[#8696a0] light:text-slate-500 px-1">
             <ShieldCheck className="w-4 h-4 text-[#00a884] shrink-0" />
-            <span>يتم حفظ تغييرات ملفك محلياً ومزامنتها مع حالاتك ورمز أمان التشفير.</span>
+            <span>تتم مزامنة ملفك تلقائياً مع الإعدادات، الحالات، المحادثات، ورمز الأمان.</span>
           </div>
 
           {/* Action Buttons */}
-          <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#374248]">
+          <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#374248] light:border-slate-200">
             <button
               type="button"
               onClick={handleReset}
-              className="px-3 py-2 rounded-xl text-xs text-[#8696a0] hover:text-rose-400 flex items-center gap-1.5 transition-colors"
+              className="px-3 py-2 rounded-xl text-xs text-[#8696a0] light:text-slate-600 hover:text-rose-400 flex items-center gap-1.5 transition-colors"
               title="استعادة البيانات الافتراضية"
             >
               <RotateCcw className="w-3.5 h-3.5" />
@@ -340,7 +457,7 @@ export const ProfileEditModal: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setIsProfileModalOpen(false)}
-                className="px-4 py-2 rounded-xl text-xs text-[#8696a0] hover:text-[#e9edef] transition-colors"
+                className="px-4 py-2 rounded-xl text-xs text-[#8696a0] light:text-slate-600 hover:text-[#e9edef] light:hover:text-slate-900 transition-colors"
               >
                 إلغاء
               </button>

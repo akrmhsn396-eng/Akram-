@@ -2,6 +2,7 @@ export interface UserProfile {
   id: string;
   uid?: string;
   email?: string;
+  username?: string;
   name: string;
   phone: string;
   phoneHash?: string;
@@ -43,6 +44,7 @@ export interface ChatContact {
   isRegistered?: boolean;
   isGroup?: boolean;
   memberIds?: string[];
+  username?: string;
   name: string;
   phone: string;
   avatar: string;
@@ -173,5 +175,28 @@ export interface AppPreferences {
   appLanguage: 'ar' | 'en';
   blockedContactIds: string[];
   recoveryEmail?: string;
+  // Storage & Network preferences matching WhatsApp screens
+  lowDataForCalls: boolean;
+  proxyEnabled: boolean;
+  proxyHost?: string;
+  proxyPort?: string;
+  mediaUploadQuality: 'standard' | 'hd';
+  autoDownloadQuality: 'auto' | 'standard' | 'hd';
+  autoDownloadMobileTypes: ('photos' | 'audio' | 'videos' | 'docs')[];
+  autoDownloadWifiTypes: ('photos' | 'audio' | 'videos' | 'docs')[];
+  autoDownloadRoamingTypes: ('photos' | 'audio' | 'videos' | 'docs')[];
+  networkStatsResetDate?: number;
+  privacyLastSeen: 'all' | 'contacts' | 'nobody';
+  privacyProfilePhoto: 'all' | 'contacts' | 'nobody';
+  privacyAbout: 'all' | 'contacts' | 'nobody';
+  privacyLinks: 'all' | 'contacts' | 'nobody';
+  privacyGroups: 'all' | 'contacts';
+  privacyLiveLocation: boolean;
+  privacySilenceUnknownCalls: boolean;
+  privacyCameraEffects: boolean;
+  privacyAdvancedIp: boolean;
+  passkeyEnabled: boolean;
+  username?: string;
+  usernameReachability: 'all' | 'contacts' | 'nobody';
 }
 

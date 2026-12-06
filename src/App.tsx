@@ -19,9 +19,9 @@ const ChatAppContent: React.FC = () => {
 
   return (
     <div
-      className={`w-full h-full h-[100dvh] overflow-hidden flex flex-col ${
-        theme === 'dark' ? 'dark bg-[#0b141a]' : 'bg-[#f0f2f5]'
-      } text-slate-100 font-sans select-none`}
+      className={`w-full h-full h-[100dvh] overflow-hidden flex flex-col transition-colors duration-200 ${
+        theme === 'dark' ? 'dark bg-[#0b141a] text-slate-100' : 'light bg-[#f0f2f5] text-slate-900'
+      } font-sans select-none`}
     >
       {/* WhatsApp Web Desktop / Mobile Shell Container */}
       <main className="w-full h-full flex flex-1 overflow-hidden relative">
@@ -38,7 +38,7 @@ const ChatAppContent: React.FC = () => {
         <div
           className={`${
             activeContact ? 'flex' : 'hidden md:flex'
-          } flex-1 h-full flex-col bg-[#0b141a] dark:bg-[#0b141a] light:bg-[#efeae2] border-r border-[#222d34] overflow-hidden`}
+          } flex-1 h-full flex-col bg-[#0b141a] dark:bg-[#0b141a] light:bg-[#efeae2] border-r border-[#222d34] light:border-slate-200 overflow-hidden`}
         >
           {activeContact ? (
             <div className="flex flex-col h-full w-full overflow-hidden">
@@ -54,14 +54,14 @@ const ChatAppContent: React.FC = () => {
                   <ShieldCheck className="w-10 h-10" />
                 </div>
 
-                <h1 className="text-2xl font-bold text-[#e9edef] mb-2">
+                <h1 className="text-2xl font-bold text-[#e9edef] light:text-slate-900 mb-2">
                   واتساب أكرم للويب
                 </h1>
-                <p className="text-sm text-[#8696a0] leading-relaxed mb-6">
+                <p className="text-sm text-[#8696a0] light:text-slate-600 leading-relaxed mb-6">
                   أرسل واستقبل الرسائل المشفرة طرفاً لطرف دون انقطاع. خصوصية تامة بتقنيات AES-256 و Web Crypto ومكالمات صوت وفيديو حية.
                 </p>
 
-                <div className="flex items-center gap-2 text-xs text-[#8696a0] bg-[#182229] px-4 py-2 rounded-full border border-[#222d34]">
+                <div className="flex items-center gap-2 text-xs text-[#8696a0] light:text-slate-600 bg-[#182229] light:bg-white px-4 py-2 rounded-full border border-[#222d34] light:border-slate-200">
                   <Lock className="w-3.5 h-3.5 text-[#00a884]" />
                   <span>محمي ومحكم بتشفير الطرف إلى الطرف (End-to-End Encrypted)</span>
                 </div>

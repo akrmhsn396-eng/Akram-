@@ -86,6 +86,47 @@ const safeStorage = {
   },
 };
 
+// Identify offline/local fallback session tokens that should not trigger server 401 kickouts
+const isLocalFallbackToken = (token?: string | null): boolean =>
+  Boolean(token && (token.includes('fallback') || token.includes('offline') || token.includes('universal')));
+
+// Disappearing message durations in milliseconds
+const DISAPPEARING_MS: Record<AppPreferences['disappearingTimer'], number> = {
+  off: 0,
+  '24h': 24 * 60 * 60 * 1000,
+  '7d': 7 * 24 * 60 * 60 * 1000,
+  '90d': 90 * 24 * 60 * 60 * 1000,
+};
+
+const isMessageExpired = (
+  timestamp: number,
+  timer: AppPreferences['disappearingTimer'],
+  now: number = Date.now()
+): boolean => {
+  const ttl = DISAPPEARING_MS[timer] || 0;
+  if (!ttl || !timestamp) return false;
+  return now - timestamp > ttl;
+};
+
+const getCurrentDeviceItem = (): LinkedDeviceItem => {
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+  const platformLabel = /Android/i.test(ua)
+    ? 'Android Web'
+    : /iPhone|iPad/i.test(ua)
+    ? 'iOS Safari'
+    : /Windows/i.test(ua)
+    ? 'Windows Browser'
+    : 'Web Session';
+  return {
+    id: 'device_current',
+    name: 'هذا الجهاز (الجلسة الحالية)',
+    platform: platformLabel,
+    linkedAt: Date.now(),
+    lastActiveAt: Date.now(),
+    isCurrent: true,
+  };
+};
+
 // Resilient inline SVG avatars that never fail or require external network access
 const createSvgAvatar = (initials: string, bg: string) => {
   return `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100"><rect width="100%" height="100%" rx="50" fill="${encodeURIComponent(
@@ -124,6 +165,7 @@ interface ChatContextType {
   callHistory: CallRecord[];
   activeTab: 'chats' | 'status' | 'calls' | 'settings';
   setActiveTab: (tab: 'chats' | 'status' | 'calls' | 'settings') => void;
+  exitSettings: () => void;
   stories: StatusStory[];
   callSession: CallSession | null;
   startCall: (contact: ChatContact, type: CallType) => void;
@@ -132,6 +174,8 @@ interface ChatContextType {
   toggleMute: () => void;
   toggleVideo: () => void;
   theme: 'dark' | 'light';
+  themeMode: 'dark' | 'light' | 'system';
+  setThemeMode: (mode: 'dark' | 'light' | 'system') => void;
   toggleTheme: () => void;
   isSafetyModalOpen: boolean;
   setIsSafetyModalOpen: (open: boolean) => void;
@@ -208,11 +252,22 @@ interface ChatContextType {
   createEvent: (event: Omit<AppEventItem, 'id' | 'createdAt' | 'rsvp'>) => AppEventItem;
   updateEventRsvp: (eventId: string, rsvp: AppEventItem['rsvp']) => void;
   deleteEvent: (eventId: string) => void;
-  sendMessageToContact: (contact: ChatContact, content: string) => Promise<boolean>;
+  sendMessageToContact: (
+    contact: ChatContact,
+    content: string,
+    type?: MessageType,
+    mediaUrl?: string,
+    audioDuration?: number
+  ) => Promise<boolean>;
   appPreferences: AppPreferences;
   updateAppPreferences: (updates: Partial<AppPreferences>) => void;
   toggleBlockContact: (contactId: string) => void;
   exportChatsBackup: () => void;
+  importChatsBackup: (jsonData: string) => Promise<{ success: boolean; count: number; error?: string }>;
+  clearChatMedia: (contactId: string) => number;
+  resetNetworkStats: () => void;
+  getContactUnreadCount: (contactId: string, baseUnread?: number) => number;
+  clearCallHistory: () => void;
 }
 
 const ChatContext = createContext<ChatContextType | undefined>(undefined);
@@ -231,6 +286,9 @@ const STORAGE_KEYS = {
   statusPrivacy: 'akram_whatsapp_status_privacy_v2',
   events: 'akram_whatsapp_events_v2',
   preferences: 'akram_whatsapp_prefs_v2',
+  theme: 'akram_whatsapp_theme_v2',
+  deletedForMe: 'akram_whatsapp_deleted_for_me_v2',
+  localReadAt: 'akram_whatsapp_local_read_at_v2',
 };
 
 const defaultPreferences: AppPreferences = {
@@ -252,6 +310,28 @@ const defaultPreferences: AppPreferences = {
   appLanguage: 'ar',
   blockedContactIds: [],
   recoveryEmail: '',
+  lowDataForCalls: false,
+  proxyEnabled: false,
+  proxyHost: '',
+  proxyPort: '',
+  mediaUploadQuality: 'standard',
+  autoDownloadQuality: 'auto',
+  autoDownloadMobileTypes: [],
+  autoDownloadWifiTypes: [],
+  autoDownloadRoamingTypes: [],
+  networkStatsResetDate: undefined,
+  privacyLastSeen: 'nobody',
+  privacyProfilePhoto: 'all',
+  privacyAbout: 'all',
+  privacyLinks: 'all',
+  privacyGroups: 'contacts',
+  privacyLiveLocation: false,
+  privacySilenceUnknownCalls: true,
+  privacyCameraEffects: false,
+  privacyAdvancedIp: true,
+  passkeyEnabled: false,
+  username: '',
+  usernameReachability: 'all',
 };
 
 const initialUserProfile: UserProfile = {
@@ -285,11 +365,36 @@ if (typeof window !== 'undefined') {
 }
 
 export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [appPreferences, setAppPreferences] = useState<AppPreferences>(() => {
+    const saved = safeStorage.getItem(STORAGE_KEYS.preferences);
+    try {
+      return saved
+        ? { ...defaultPreferences, ...(JSON.parse(saved) as Partial<AppPreferences>) }
+        : defaultPreferences;
+    } catch {
+      return defaultPreferences;
+    }
+  });
+  const appPreferencesRef = useRef<AppPreferences>(appPreferences);
+
   const [userProfile, setUserProfile] = useState<UserProfile>(() => {
     const saved = safeStorage.getItem(STORAGE_KEYS.profile);
+    const savedPrefsRaw = safeStorage.getItem(STORAGE_KEYS.preferences);
+    let savedPrefs: Partial<AppPreferences> = {};
     try {
-      const parsed = saved ? JSON.parse(saved) : initialUserProfile;
-      return { ...initialUserProfile, ...parsed, isCloudRegistered: false };
+      savedPrefs = savedPrefsRaw ? (JSON.parse(savedPrefsRaw) as Partial<AppPreferences>) : {};
+    } catch {
+      savedPrefs = {};
+    }
+    try {
+      const parsed = saved ? (JSON.parse(saved) as Partial<UserProfile>) : {};
+      return {
+        ...initialUserProfile,
+        ...parsed,
+        username: parsed.username || savedPrefs.username || undefined,
+        email: parsed.email || savedPrefs.recoveryEmail || undefined,
+        isCloudRegistered: false,
+      };
     } catch {
       return initialUserProfile;
     }
@@ -298,7 +403,40 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [savedCloudContacts, setSavedCloudContacts] = useState<ChatContact[]>([]);
   const [chatThreadsA, setChatThreadsA] = useState<CloudChatThreadItem[]>([]);
   const [chatThreadsB, setChatThreadsB] = useState<CloudChatThreadItem[]>([]);
-  const [activeContact, setActiveContact] = useState<ChatContact | null>(null);
+  const [activeContact, setActiveContactState] = useState<ChatContact | null>(null);
+  const activeContactIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    activeContactIdRef.current = activeContact?.id || null;
+  }, [activeContact]);
+
+  const [deletedForMeIds, setDeletedForMeIds] = useState<string[]>(() => {
+    const saved = safeStorage.getItem(STORAGE_KEYS.deletedForMe);
+    try {
+      return saved ? (JSON.parse(saved) as string[]) : [];
+    } catch {
+      return [];
+    }
+  });
+  const deletedForMeRef = useRef<Set<string>>(new Set(deletedForMeIds));
+  useEffect(() => {
+    deletedForMeRef.current = new Set(deletedForMeIds);
+    safeStorage.setItem(STORAGE_KEYS.deletedForMe, JSON.stringify(deletedForMeIds.slice(-1000)));
+  }, [deletedForMeIds]);
+
+  const [localReadAt, setLocalReadAt] = useState<Record<string, number>>(() => {
+    const saved = safeStorage.getItem(STORAGE_KEYS.localReadAt);
+    try {
+      return saved ? (JSON.parse(saved) as Record<string, number>) : {};
+    } catch {
+      return {};
+    }
+  });
+  const localReadAtRef = useRef<Record<string, number>>(localReadAt);
+  useEffect(() => {
+    localReadAtRef.current = localReadAt;
+    safeStorage.setItem(STORAGE_KEYS.localReadAt, JSON.stringify(localReadAt));
+  }, [localReadAt]);
+
   const [messages, setMessages] = useState<Record<string, ChatMessage[]>>(() => {
     const savedGroups = safeStorage.getItem(STORAGE_KEYS.groupMessages);
     try {
@@ -327,8 +465,30 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   });
 
-  const [activeTab, setActiveTab] = useState<'chats' | 'status' | 'calls' | 'settings'>('chats');
-  const [theme, setTheme] = useState<'dark' | 'light'>('dark');
+  const [activeTab, setActiveTabState] = useState<'chats' | 'status' | 'calls' | 'settings'>('chats');
+  const lastMainTabRef = useRef<'chats' | 'status' | 'calls'>('chats');
+  const setActiveTab = useCallback((tab: 'chats' | 'status' | 'calls' | 'settings') => {
+    if (tab !== 'settings') {
+      lastMainTabRef.current = tab;
+    }
+    setActiveTabState(tab);
+  }, []);
+  const exitSettings = useCallback(() => {
+    setActiveTabState(lastMainTabRef.current || 'chats');
+  }, []);
+  const [themeMode, setThemeModeState] = useState<'dark' | 'light' | 'system'>(() => {
+    const saved = safeStorage.getItem(STORAGE_KEYS.theme);
+    if (saved === 'light' || saved === 'dark' || saved === 'system') return saved;
+    return 'dark';
+  });
+  const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() => {
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      return window.matchMedia('(prefers-color-scheme: dark)').matches;
+    }
+    return true;
+  });
+  const theme: 'dark' | 'light' =
+    themeMode === 'system' ? (systemPrefersDark ? 'dark' : 'light') : themeMode;
   const [callSession, setCallSession] = useState<CallSession | null>(null);
   const [isSafetyModalOpen, setIsSafetyModalOpen] = useState(false);
   const [selectedContactForSafety, setSelectedContactForSafety] = useState<ChatContact | null>(null);
@@ -383,16 +543,7 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
       : /Windows/i.test(ua)
       ? 'Windows Browser'
       : 'Web Session';
-    return [
-      {
-        id: 'device_current',
-        name: 'هذا الجهاز (الجلسة الحالية)',
-        platform: platformLabel,
-        linkedAt: Date.now(),
-        lastActiveAt: Date.now(),
-        isCurrent: true,
-      },
-    ];
+    return [getCurrentDeviceItem()];
   });
 
   const [starredMessageIds, setStarredMessageIds] = useState<string[]>(() => {
@@ -423,16 +574,6 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return [];
     }
   });
-
-  const [appPreferences, setAppPreferences] = useState<AppPreferences>(() => {
-    const saved = safeStorage.getItem(STORAGE_KEYS.preferences);
-    try {
-      return saved ? { ...defaultPreferences, ...(JSON.parse(saved) as Partial<AppPreferences>) } : defaultPreferences;
-    } catch {
-      return defaultPreferences;
-    }
-  });
-  const appPreferencesRef = useRef<AppPreferences>(appPreferences);
 
   // Firebase Auth + Verified Phone Registration state
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
@@ -478,111 +619,264 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
 
   // Sync contacts and messages from backend directory for phone-authenticated users
-  const syncServerChats = useCallback(async (tokenOverride?: string) => {
-    const activeToken = tokenOverride || authTokenRef.current;
-    if (!activeToken) return false;
-    try {
-      const res = await fetch(buildApiUrl('/api/chats/sync'), {
-        headers: { Authorization: `Bearer ${activeToken}` },
-      });
-      if (res.status === 401) {
-        return false;
+  const syncServerChats = useCallback(
+    async (tokenOverride?: string): Promise<'ok' | 'unauthorized' | 'network_error'> => {
+      const activeToken = tokenOverride || authTokenRef.current;
+      if (!activeToken) return 'unauthorized';
+      if (isLocalFallbackToken(activeToken)) return 'ok';
+
+      try {
+        const res = await fetch(buildApiUrl('/api/chats/sync'), {
+          headers: { Authorization: `Bearer ${activeToken}` },
+        });
+        if (res.status === 401) {
+          return 'unauthorized';
+        }
+        const data = await res.json().catch(() => null);
+        if (!res.ok || !data?.success || !data.user) {
+          return 'network_error';
+        }
+
+        const srvUser = data.user as {
+          uid: string;
+          phone: string;
+          displayName: string;
+          about: string;
+          safetyNumber: string;
+          username?: string;
+          email?: string;
+          avatar?: string;
+          status: 'online' | 'offline';
+        };
+
+        setVerifiedPhone(srvUser.phone);
+        setUserProfile(prev => {
+          const nextName = srvUser.displayName || prev.name;
+          const nextAvatar = srvUser.avatar || prev.avatar || createSvgAvatar(nextName.slice(0, 2) || 'أكرم', '#00a884');
+          const nextUsername = srvUser.username !== undefined ? srvUser.username : prev.username;
+          const nextEmail = srvUser.email !== undefined ? srvUser.email : prev.email;
+
+          setStories(currStories => {
+            let changed = false;
+            const migrated = currStories.map(story => {
+              if (
+                story.contactId === 'user_akram' ||
+                story.contactId === prev.id ||
+                (prev.uid && story.contactId === prev.uid) ||
+                story.contactId === srvUser.uid
+              ) {
+                const targetName = `حالتي (${nextName})`;
+                if (
+                  story.contactId !== srvUser.uid ||
+                  story.contactName !== targetName ||
+                  story.contactAvatar !== nextAvatar
+                ) {
+                  changed = true;
+                  return {
+                    ...story,
+                    contactId: srvUser.uid,
+                    contactName: targetName,
+                    contactAvatar: nextAvatar,
+                  };
+                }
+              }
+              return story;
+            });
+            return changed ? migrated : currStories;
+          });
+
+          return {
+            ...prev,
+            id: srvUser.uid,
+            uid: srvUser.uid,
+            name: nextName,
+            phone: srvUser.phone,
+            about: srvUser.about || prev.about,
+            safetyNumber: srvUser.safetyNumber || prev.safetyNumber,
+            status: srvUser.status || prev.status,
+            username: nextUsername,
+            email: nextEmail,
+            avatar: nextAvatar,
+            isCloudRegistered: true,
+          };
+        });
+
+        setAppPreferences(prevPrefs => {
+          const patch: Partial<AppPreferences> = {};
+          if (srvUser.username && srvUser.username !== prevPrefs.username) {
+            patch.username = srvUser.username;
+          }
+          if (srvUser.email && srvUser.email !== prevPrefs.recoveryEmail) {
+            patch.recoveryEmail = srvUser.email;
+          }
+          return Object.keys(patch).length > 0 ? { ...prevPrefs, ...patch } : prevPrefs;
+        });
+
+        setIsAuthScreenOpen(false);
+
+        const rawMessagesByContact =
+          data.messagesByContact && typeof data.messagesByContact === 'object'
+            ? (data.messagesByContact as Record<string, ChatMessage[]>)
+            : {};
+
+        const openContactId = activeContactIdRef.current;
+        const timerMode = appPreferencesRef.current.disappearingTimer;
+        const now = Date.now();
+        const filteredMessagesByContact: Record<string, ChatMessage[]> = {};
+        for (const [cid, srvList] of Object.entries(rawMessagesByContact)) {
+          filteredMessagesByContact[cid] = srvList
+            .filter(
+              m =>
+                !deletedForMeRef.current.has(m.id) &&
+                !isMessageExpired(m.timestamp, timerMode, now)
+            )
+            .map(m => ({
+              ...m,
+              mediaUrl: m.mediaUrl || localMediaCacheRef.current[m.id],
+              status:
+                openContactId === cid && m.senderId !== srvUser.uid && appPreferencesRef.current.readReceipts
+                  ? 'read'
+                  : m.status,
+            }));
+        }
+
+        const mappedContacts: ChatContact[] = Array.isArray(data.contacts)
+          ? data.contacts.map(
+              (c: {
+                uid: string;
+                chatId: string;
+                displayName: string;
+                phone: string;
+                about: string;
+                avatar?: string;
+                username?: string;
+                safetyNumber: string;
+                isOnline: boolean;
+              }) => {
+                const contactMsgs = filteredMessagesByContact[c.uid] || [];
+                const readCutoff = localReadAtRef.current[c.uid] || 0;
+                const unreadCount =
+                  openContactId === c.uid
+                    ? 0
+                    : contactMsgs.filter(
+                        m =>
+                          m.senderId !== srvUser.uid &&
+                          !m.isDeleted &&
+                          m.status !== 'read' &&
+                          m.timestamp > readCutoff
+                      ).length;
+
+                if (openContactId === c.uid) {
+                  localReadAtRef.current = { ...localReadAtRef.current, [c.uid]: now };
+                }
+
+                if (
+                  openContactId === c.uid &&
+                  c.chatId &&
+                  appPreferencesRef.current.readReceipts &&
+                  contactMsgs.some(m => m.senderId !== srvUser.uid && !m.isDeleted && m.status !== 'read')
+                ) {
+                  void fetch(buildApiUrl(`/api/chats/${encodeURIComponent(c.chatId)}/read`), {
+                    method: 'POST',
+                    headers: { Authorization: `Bearer ${activeToken}` },
+                  }).catch(() => undefined);
+                }
+
+                return {
+                  id: c.uid,
+                  registeredUid: c.uid,
+                  chatId: c.chatId,
+                  isRegistered: true,
+                  username: c.username,
+                  name: c.displayName,
+                  phone: c.phone,
+                  avatar: c.avatar || createSvgAvatar(c.displayName.slice(0, 2) || 'أ', '#00a884'),
+                  about: c.about || 'أستخدم واتساب أكرم 🔒',
+                  unreadCount,
+                  isOnline: Boolean(c.isOnline),
+                  lastSeen: c.isOnline ? 'متصل الآن' : 'مسجل وموثّق',
+                  safetyNumber:
+                    c.safetyNumber ||
+                    '39481 02938 48192 84920 18293 84729 45920 18239 88301 92845 10293 84719',
+                  publicKeyFingerprint: `ecdsa-p256:sha256:${c.uid.slice(0, 12)}`,
+                };
+              }
+            )
+          : [];
+        setServerContacts(mappedContacts);
+
+        if (openContactId) {
+          const updatedOpen = mappedContacts.find(c => c.id === openContactId);
+          if (updatedOpen) {
+            setActiveContactState(prevActive => {
+              if (!prevActive || prevActive.id !== updatedOpen.id) return prevActive;
+              if (
+                prevActive.name === updatedOpen.name &&
+                prevActive.about === updatedOpen.about &&
+                prevActive.avatar === updatedOpen.avatar &&
+                prevActive.isOnline === updatedOpen.isOnline &&
+                prevActive.safetyNumber === updatedOpen.safetyNumber &&
+                prevActive.username === updatedOpen.username
+              ) {
+                return prevActive;
+              }
+              return { ...prevActive, ...updatedOpen, unreadCount: 0 };
+            });
+          }
+        }
+
+        if (Object.keys(filteredMessagesByContact).length > 0) {
+          setMessages(prev => {
+            const next: Record<string, ChatMessage[]> = { ...prev };
+            for (const [cid, srvList] of Object.entries(filteredMessagesByContact)) {
+              next[cid] = srvList;
+            }
+            return next;
+          });
+        }
+        return 'ok';
+      } catch {
+        return 'network_error';
       }
-      const data = await res.json().catch(() => null);
-      if (!res.ok || !data?.success || !data.user) {
-        return false;
-      }
-
-      const srvUser = data.user as {
-        uid: string;
-        phone: string;
-        displayName: string;
-        about: string;
-        safetyNumber: string;
-        status: 'online' | 'offline';
-      };
-
-      setVerifiedPhone(srvUser.phone);
-      setUserProfile(prev => ({
-        ...prev,
-        id: srvUser.uid,
-        uid: srvUser.uid,
-        name: srvUser.displayName || prev.name,
-        phone: srvUser.phone,
-        about: srvUser.about || prev.about,
-        safetyNumber: srvUser.safetyNumber || prev.safetyNumber,
-        status: srvUser.status || prev.status,
-        avatar: prev.avatar || createSvgAvatar(srvUser.displayName.slice(0, 2) || 'أكرم', '#00a884'),
-        isCloudRegistered: true,
-      }));
-      setIsAuthScreenOpen(false);
-
-      const mappedContacts: ChatContact[] = Array.isArray(data.contacts)
-        ? data.contacts.map(
-            (c: {
-              uid: string;
-              chatId: string;
-              displayName: string;
-              phone: string;
-              about: string;
-              safetyNumber: string;
-              isOnline: boolean;
-            }) => ({
-              id: c.uid,
-              registeredUid: c.uid,
-              chatId: c.chatId,
-              isRegistered: true,
-              name: c.displayName,
-              phone: c.phone,
-              avatar: createSvgAvatar(c.displayName.slice(0, 2) || 'أ', '#00a884'),
-              about: c.about || 'أستخدم واتساب أكرم 🔒',
-              unreadCount: 0,
-              isOnline: Boolean(c.isOnline),
-              lastSeen: c.isOnline ? 'متصل الآن' : 'مسجل وموثّق',
-              safetyNumber:
-                c.safetyNumber ||
-                '39481 02938 48192 84920 18293 84729 45920 18239 88301 92845 10293 84719',
-              publicKeyFingerprint: `ecdsa-p256:sha256:${c.uid.slice(0, 12)}`,
-            })
-          )
-        : [];
-      setServerContacts(mappedContacts);
-
-      if (data.messagesByContact && typeof data.messagesByContact === 'object') {
-        setMessages(prev => ({
-          ...prev,
-          ...(data.messagesByContact as Record<string, ChatMessage[]>),
-        }));
-      }
-      return true;
-    } catch {
-      return false;
-    }
-  }, []);
+    },
+    []
+  );
 
   // Hydrate persisted phone-OTP session on startup and poll for live messages
   useEffect(() => {
     if (!authToken) return;
-    let active = true;
+    if (isLocalFallbackToken(authToken)) {
+      setIsAuthScreenOpen(false);
+      setAuthReady(true);
+      return;
+    }
 
-    void syncServerChats(authToken).then(ok => {
+    let active = true;
+    const clearExpiredSession = () => {
+      try {
+        window.localStorage?.removeItem(STORAGE_KEYS.auth);
+      } catch {
+        // ignore
+      }
+      setAuthToken(null);
+      setVerifiedPhone(null);
+      setIsAuthScreenOpen(true);
+    };
+
+    void syncServerChats(authToken).then(status => {
       if (!active) return;
-      if (!ok) {
-        // Token expired/invalid on server: clear stale local session
-        try {
-          window.localStorage?.removeItem(STORAGE_KEYS.auth);
-        } catch {
-          // ignore
-        }
-        setAuthToken(null);
-        setVerifiedPhone(null);
-        setIsAuthScreenOpen(true);
+      if (status === 'unauthorized') {
+        clearExpiredSession();
       }
       setAuthReady(true);
     });
 
     const interval = window.setInterval(() => {
-      void syncServerChats(authToken);
+      void syncServerChats(authToken).then(status => {
+        if (active && status === 'unauthorized') {
+          clearExpiredSession();
+        }
+      });
     }, 3000);
 
     return () => {
@@ -605,7 +899,7 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setChatThreadsA([]);
         setChatThreadsB([]);
         setMessages({});
-        setActiveContact(null);
+        setActiveContactState(null);
         setVerifiedPhone(null);
         setUserProfile(prev => ({
           ...prev,
@@ -624,19 +918,40 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const cloudProfile = await fetchMyUserProfile(user.uid);
         if (cloudProfile && cloudProfile.phoneVerified) {
           setVerifiedPhone(cloudProfile.phone);
-          setUserProfile(prev => ({
-            ...prev,
-            id: user.uid,
-            uid: user.uid,
-            email: cloudProfile.email,
-            name: cloudProfile.displayName,
-            phone: cloudProfile.phone,
-            phoneHash: cloudProfile.phoneHash,
-            about: cloudProfile.about || prev.about,
-            safetyNumber: cloudProfile.safetyNumber || prev.safetyNumber,
-            avatar: createSvgAvatar(cloudProfile.displayName.slice(0, 2) || 'أكرم', '#00a884'),
-            isCloudRegistered: true,
-          }));
+          setUserProfile(prev => {
+            const nextAvatar =
+              prev.avatar || createSvgAvatar(cloudProfile.displayName.slice(0, 2) || 'أكرم', '#00a884');
+            setStories(currStories =>
+              currStories.map(s =>
+                s.contactId === 'user_akram' || s.contactId === prev.id || s.contactId === user.uid
+                  ? {
+                      ...s,
+                      contactId: user.uid,
+                      contactName: `حالتي (${cloudProfile.displayName})`,
+                      contactAvatar: nextAvatar,
+                    }
+                  : s
+              )
+            );
+            return {
+              ...prev,
+              id: user.uid,
+              uid: user.uid,
+              email: cloudProfile.email || prev.email,
+              name: cloudProfile.displayName,
+              phone: cloudProfile.phone,
+              phoneHash: cloudProfile.phoneHash,
+              about: cloudProfile.about || prev.about,
+              safetyNumber: cloudProfile.safetyNumber || prev.safetyNumber,
+              avatar: nextAvatar,
+              isCloudRegistered: true,
+            };
+          });
+          if (cloudProfile.email) {
+            setAppPreferences(prevPrefs =>
+              prevPrefs.recoveryEmail ? prevPrefs : { ...prevPrefs, recoveryEmail: cloudProfile.email }
+            );
+          }
           setIsAuthScreenOpen(false);
         } else if (!authTokenRef.current) {
           setVerifiedPhone(null);
@@ -821,31 +1136,39 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const unsubscribe = onSnapshot(
       msgQuery,
       snapshot => {
-        const cloudMessages: ChatMessage[] = snapshot.docs.map(docSnap => {
-          const data = docSnap.data();
-          const msgId = docSnap.id;
-          return {
-            id: msgId,
-            senderId: String(data.senderUid || ''),
-            receiverId: String(data.receiverUid || ''),
-            content: String(data.content || ''),
-            encryptedPayload:
-              typeof data.ciphertext === 'string' && typeof data.iv === 'string'
-                ? {
-                    ciphertext: data.ciphertext,
-                    iv: data.iv,
-                    algorithm: String(data.algorithm || 'AES-GCM-256'),
-                  }
-                : undefined,
-            timestamp: timestampToMillis(data.createdAt),
-            status: 'delivered',
-            type: (data.type as MessageType) || 'text',
-            mediaUrl: localMediaCacheRef.current[msgId],
-            audioDuration: typeof data.audioDuration === 'number' ? data.audioDuration : undefined,
-            isEncrypted: Boolean(data.isEncrypted ?? true),
-            isDeleted: Boolean(data.isDeleted),
-          };
-        });
+        const timerMode = appPreferencesRef.current.disappearingTimer;
+        const now = Date.now();
+        const cloudMessages: ChatMessage[] = snapshot.docs
+          .map(docSnap => {
+            const data = docSnap.data();
+            const msgId = docSnap.id;
+            return {
+              id: msgId,
+              senderId: String(data.senderUid || ''),
+              receiverId: String(data.receiverUid || ''),
+              content: String(data.content || ''),
+              encryptedPayload:
+                typeof data.ciphertext === 'string' && typeof data.iv === 'string'
+                  ? {
+                      ciphertext: data.ciphertext,
+                      iv: data.iv,
+                      algorithm: String(data.algorithm || 'AES-GCM-256'),
+                    }
+                  : undefined,
+              timestamp: timestampToMillis(data.createdAt),
+              status: 'delivered' as const,
+              type: (data.type as MessageType) || 'text',
+              mediaUrl: localMediaCacheRef.current[msgId],
+              audioDuration: typeof data.audioDuration === 'number' ? data.audioDuration : undefined,
+              isEncrypted: Boolean(data.isEncrypted ?? true),
+              isDeleted: Boolean(data.isDeleted),
+            };
+          })
+          .filter(
+            m =>
+              !deletedForMeRef.current.has(m.id) &&
+              !isMessageExpired(m.timestamp, timerMode, now)
+          );
 
         setMessages(prev => ({
           ...prev,
@@ -859,6 +1182,32 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     return () => unsubscribe();
   }, [authReady, registeredUid, isCloudRegistered, activeChatId, activeContactId]);
+
+  // Enforce disappearing message timer across local & group chats when enabled
+  useEffect(() => {
+    const timerMode = appPreferences.disappearingTimer;
+    if (timerMode === 'off') return;
+    const pruneExpired = () => {
+      const now = Date.now();
+      setMessages(prev => {
+        let changed = false;
+        const next: Record<string, ChatMessage[]> = {};
+        for (const [cid, list] of Object.entries(prev)) {
+          const kept = list.filter(
+            m => m.type === 'system' || !isMessageExpired(m.timestamp, timerMode, now)
+          );
+          if (kept.length !== list.length) {
+            changed = true;
+          }
+          next[cid] = kept;
+        }
+        return changed ? next : prev;
+      });
+    };
+    pruneExpired();
+    const interval = window.setInterval(pruneExpired, 60_000);
+    return () => clearInterval(interval);
+  }, [appPreferences.disappearingTimer]);
 
   // Persist user non-sensitive preferences safely
   useEffect(() => {
@@ -964,21 +1313,101 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, [appPreferences]);
 
-  // Synchronize HTML dark class for theme
+  // Track OS/browser color scheme changes when themeMode is 'system' and cross-tab theme updates
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+    const handleMediaChange = (e: MediaQueryListEvent) => setSystemPrefersDark(e.matches);
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === STORAGE_KEYS.theme && (e.newValue === 'dark' || e.newValue === 'light' || e.newValue === 'system')) {
+        setThemeModeState(e.newValue);
+      }
+    };
+    if (mq) {
+      setSystemPrefersDark(mq.matches);
+      mq.addEventListener?.('change', handleMediaChange);
+    }
+    window.addEventListener('storage', handleStorage);
+    return () => {
+      mq?.removeEventListener?.('change', handleMediaChange);
+      window.removeEventListener('storage', handleStorage);
+    };
+  }, []);
+
+  // Persist theme mode & synchronize HTML classes, colorScheme, meta theme-color, and language attribute
   useEffect(() => {
     try {
-      if (theme === 'dark') {
-        document.documentElement.classList.add('dark');
-      } else {
-        document.documentElement.classList.remove('dark');
+      safeStorage.setItem(STORAGE_KEYS.theme, themeMode);
+      const root = document.documentElement;
+      root.classList.remove('dark', 'light');
+      root.classList.add(theme);
+      root.style.colorScheme = theme;
+      root.lang = appPreferences.appLanguage || 'ar';
+      const metaTheme = document.querySelector('meta[name="theme-color"]');
+      if (metaTheme) {
+        metaTheme.setAttribute('content', theme === 'dark' ? '#111b21' : '#f0f2f5');
       }
     } catch {
       // ignore
     }
-  }, [theme]);
+  }, [theme, themeMode, appPreferences.appLanguage]);
+
+  const setActiveContact = useCallback(
+    (contact: ChatContact | null) => {
+      setActiveContactState(contact);
+      if (!contact) return;
+
+      const now = Date.now();
+      setLocalReadAt(prev => ({ ...prev, [contact.id]: now }));
+
+      if (appPreferencesRef.current.readReceipts) {
+        setMessages(prev => {
+          const list = prev[contact.id];
+          if (!Array.isArray(list)) return prev;
+          let changed = false;
+          const updated = list.map(m => {
+            if (m.senderId !== userProfile.id && m.senderId !== userProfile.uid && !m.isDeleted && m.status !== 'read') {
+              changed = true;
+              return { ...m, status: 'read' as const };
+            }
+            return m;
+          });
+          return changed ? { ...prev, [contact.id]: updated } : prev;
+        });
+
+        const activeToken = authTokenRef.current;
+        if (activeToken && !isLocalFallbackToken(activeToken) && contact.chatId) {
+          void fetch(buildApiUrl(`/api/chats/${encodeURIComponent(contact.chatId)}/read`), {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${activeToken}` },
+          }).catch(() => undefined);
+        }
+      }
+
+      setServerContacts(prev =>
+        prev.map(c => (c.id === contact.id && c.unreadCount > 0 ? { ...c, unreadCount: 0 } : c))
+      );
+      setLocalGroups(prev =>
+        prev.map(g => (g.id === contact.id && g.unreadCount > 0 ? { ...g, unreadCount: 0 } : g))
+      );
+    },
+    [userProfile.id, userProfile.uid]
+  );
+
+  const setThemeMode = useCallback((mode: 'dark' | 'light' | 'system') => {
+    setThemeModeState(mode);
+  }, []);
 
   const toggleTheme = useCallback(() => {
-    setTheme(prev => (prev === 'dark' ? 'light' : 'dark'));
+    setThemeModeState(prev => {
+      const currentResolved =
+        prev === 'system'
+          ? typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches
+            ? 'dark'
+            : 'light'
+          : prev;
+      return currentResolved === 'dark' ? 'light' : 'dark';
+    });
   }, []);
 
   const createAvatarFromInitials = useCallback((name: string, color: string) => {
@@ -990,13 +1419,30 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const updateUserProfile = useCallback(
     (updates: Partial<UserProfile>) => {
       setUserProfile(prev => {
+        const cleanedEmail =
+          updates.email !== undefined ? updates.email.trim() || undefined : prev.email;
+        const cleanedUsername =
+          updates.username !== undefined
+            ? updates.username.trim().toLowerCase() || undefined
+            : prev.username;
+
         const next: UserProfile = {
           ...prev,
           ...updates,
           name: updates.name !== undefined ? updates.name.trim() || prev.name : prev.name,
           phone: updates.phone !== undefined ? updates.phone.trim() || prev.phone : prev.phone,
           about: updates.about !== undefined ? updates.about.trim() : prev.about,
+          email: cleanedEmail,
+          username: cleanedUsername,
         };
+
+        if (updates.email !== undefined || updates.username !== undefined) {
+          setAppPreferences(currPrefs => ({
+            ...currPrefs,
+            ...(updates.email !== undefined ? { recoveryEmail: cleanedEmail || '' } : {}),
+            ...(updates.username !== undefined ? { username: cleanedUsername || '' } : {}),
+          }));
+        }
 
         if (
           auth.currentUser &&
@@ -1016,7 +1462,7 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
           }).catch(err => console.error('Cloud profile update failed:', err));
         }
 
-        if (authTokenRef.current) {
+        if (authTokenRef.current && !isLocalFallbackToken(authTokenRef.current)) {
           void fetch(buildApiUrl('/api/users/me'), {
             method: 'PATCH',
             headers: {
@@ -1028,21 +1474,44 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
               about: next.about,
               status: next.status,
               safetyNumber: next.safetyNumber,
+              ...(updates.avatar !== undefined ? { avatar: next.avatar } : {}),
+              ...(updates.email !== undefined ? { email: cleanedEmail || '' } : {}),
+              ...(updates.username !== undefined ? { username: cleanedUsername || '' } : {}),
             }),
           }).catch(() => undefined);
         }
 
         setStories(currStories =>
           currStories.map(story =>
-            story.contactId === prev.id
+            story.contactId === prev.id ||
+            (prev.uid && story.contactId === prev.uid) ||
+            story.contactId === 'user_akram'
               ? {
                   ...story,
+                  contactId: next.id,
                   contactName: `حالتي (${next.name})`,
                   contactAvatar: next.avatar,
                 }
               : story
           )
         );
+
+        setSelectedContactForSafety(currSafety => {
+          if (!currSafety) return currSafety;
+          if (currSafety.id === prev.id || (prev.uid && currSafety.id === prev.uid)) {
+            return {
+              ...currSafety,
+              name: next.name,
+              phone: next.phone,
+              avatar: next.avatar,
+              about: next.about,
+              isOnline: next.status === 'online',
+              lastSeen: next.status === 'online' ? 'متصل الآن' : 'غير متصل',
+              safetyNumber: next.safetyNumber,
+            };
+          }
+          return currSafety;
+        });
 
         return next;
       });
@@ -1051,32 +1520,153 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
 
   const resetUserProfile = useCallback(() => {
-    setUserProfile(prev => ({
-      ...initialUserProfile,
-      id: prev.uid || initialUserProfile.id,
-      uid: prev.uid,
-      email: prev.email,
-      phone: prev.phone,
-      phoneHash: prev.phoneHash,
-      isCloudRegistered: prev.isCloudRegistered,
-    }));
+    setUserProfile(prev => {
+      const next: UserProfile = {
+        ...initialUserProfile,
+        id: prev.uid || initialUserProfile.id,
+        uid: prev.uid,
+        email: prev.email,
+        phone: prev.phone,
+        phoneHash: prev.phoneHash,
+        safetyNumber: prev.safetyNumber || initialUserProfile.safetyNumber,
+        isCloudRegistered: prev.isCloudRegistered,
+        username: undefined,
+      };
+
+      setAppPreferences(currPrefs => ({
+        ...currPrefs,
+        username: '',
+      }));
+
+      setStories(currStories =>
+        currStories.map(story =>
+          story.contactId === prev.id ||
+          (prev.uid && story.contactId === prev.uid) ||
+          story.contactId === 'user_akram'
+            ? {
+                ...story,
+                contactId: next.id,
+                contactName: `حالتي (${next.name})`,
+                contactAvatar: next.avatar,
+              }
+            : story
+        )
+      );
+
+      if (auth.currentUser && prev.isCloudRegistered && prev.uid && prev.phoneHash) {
+        void updateMyCloudProfile({
+          uid: prev.uid,
+          phoneHash: prev.phoneHash,
+          displayName: next.name,
+          about: next.about,
+          safetyNumber: next.safetyNumber,
+        }).catch(err => console.error('Cloud profile reset sync failed:', err));
+      }
+
+      if (authTokenRef.current && !isLocalFallbackToken(authTokenRef.current)) {
+        void fetch(buildApiUrl('/api/users/me'), {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${authTokenRef.current}`,
+          },
+          body: JSON.stringify({
+            displayName: next.name,
+            about: next.about,
+            status: next.status,
+            avatar: next.avatar,
+            username: '',
+          }),
+        }).catch(() => undefined);
+      }
+
+      return next;
+    });
   }, []);
 
   const clearAllAppData = useCallback(() => {
     setCallHistory([]);
     setStories([]);
-    setActiveContact(null);
+    setActiveContactState(null);
     setActiveStoryIndex(null);
     setSearchQuery('');
     setMessages({});
+    setLocalGroups([]);
+    setCommunities([]);
+    setBroadcastLists([]);
+    setStarredMessageIds([]);
+    setEvents([]);
+    setLinkedDevices([getCurrentDeviceItem()]);
+    setDeletedForMeIds([]);
+    setLocalReadAt({});
+    setStatusPrivacy({ mode: 'contacts', excludedIds: [], includedIds: [] });
+    setSavedCloudContacts([]);
+    setChatThreadsA([]);
+    setChatThreadsB([]);
+    setServerContacts([]);
+    localMediaCacheRef.current = {};
+    setActiveTab('chats');
+    setAppPreferences({
+      ...defaultPreferences,
+      networkStatsResetDate: Date.now(),
+    });
+    setUserProfile(prev => {
+      const next: UserProfile = prev.isCloudRegistered
+        ? {
+            ...initialUserProfile,
+            id: prev.uid || initialUserProfile.id,
+            uid: prev.uid,
+            phone: prev.phone,
+            phoneHash: prev.phoneHash,
+            safetyNumber: prev.safetyNumber || initialUserProfile.safetyNumber,
+            isCloudRegistered: prev.isCloudRegistered,
+          }
+        : initialUserProfile;
+      if (authTokenRef.current && !isLocalFallbackToken(authTokenRef.current)) {
+        void fetch(buildApiUrl('/api/users/me'), {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${authTokenRef.current}`,
+          },
+          body: JSON.stringify({
+            displayName: next.name,
+            about: next.about,
+            status: next.status,
+            avatar: next.avatar,
+            username: '',
+            email: '',
+          }),
+        }).catch(() => undefined);
+      }
+      return next;
+    });
     try {
-      Object.values(STORAGE_KEYS).forEach(key => {
-        window.localStorage?.removeItem(key);
-      });
+      [
+        STORAGE_KEYS.calls,
+        STORAGE_KEYS.stories,
+        STORAGE_KEYS.groups,
+        STORAGE_KEYS.groupMessages,
+        STORAGE_KEYS.communities,
+        STORAGE_KEYS.broadcasts,
+        STORAGE_KEYS.devices,
+        STORAGE_KEYS.starred,
+        STORAGE_KEYS.statusPrivacy,
+        STORAGE_KEYS.events,
+        STORAGE_KEYS.preferences,
+        STORAGE_KEYS.deletedForMe,
+        STORAGE_KEYS.localReadAt,
+        'akram_whatsapp_profile',
+        'akram_whatsapp_contacts',
+        'akram_whatsapp_contacts_v2',
+        'akram_whatsapp_messages',
+        'akram_whatsapp_messages_v2',
+        'akram_whatsapp_calls',
+      ].forEach(k => window.localStorage?.removeItem(k));
     } catch {
       // ignore
     }
-  }, []);
+  }, [setActiveTab]);
 
   const signInWithGoogle = useCallback(async (): Promise<{
     success: boolean;
@@ -1110,7 +1700,7 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
           phoneHash: existing.phoneHash,
           about: existing.about || prev.about,
           safetyNumber: existing.safetyNumber || prev.safetyNumber,
-          avatar: createSvgAvatar(existing.displayName.slice(0, 2) || 'أكرم', '#00a884'),
+          avatar: prev.avatar || createSvgAvatar(existing.displayName.slice(0, 2) || 'أكرم', '#00a884'),
           isCloudRegistered: true,
         }));
         setIsAuthScreenOpen(false);
@@ -1153,10 +1743,12 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const currentUser = auth.currentUser;
       const cleanedPhone = normalizePhoneToE164(phone, '+967') || phone.trim();
       const nameToUse = (displayName || userProfile.name || 'مستخدم واتساب أكرم').trim();
+      const emailToUse = userProfile.email || appPreferencesRef.current.recoveryEmail || '';
+      const usernameToUse = userProfile.username || appPreferencesRef.current.username || '';
       let resolvedUid = userProfile.uid || `u_${cleanedPhone.replace(/\D/g, '') || Date.now()}`;
 
       // 1. Register user in backend directory if using a server-signed session token
-      if (token && !token.includes('fallback') && !token.includes('offline') && !token.includes('universal')) {
+      if (!isLocalFallbackToken(token)) {
         try {
           const regRes = await fetch(buildApiUrl('/api/users/register'), {
             method: 'POST',
@@ -1168,6 +1760,10 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
               displayName: nameToUse,
               about: userProfile.about,
               safetyNumber: userProfile.safetyNumber,
+              status: userProfile.status,
+              username: usernameToUse,
+              email: emailToUse,
+              avatar: userProfile.avatar,
             }),
           });
           const regData = await regRes.json().catch(() => null);
@@ -1177,6 +1773,19 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
         } catch {
           // Continue cleanly
         }
+      }
+
+      // If switching to a different phone/account, clear old account's contact/chat cache
+      if (verifiedPhone && verifiedPhone !== cleanedPhone) {
+        setServerContacts([]);
+        setActiveContactState(null);
+        setMessages(prev => {
+          const next: Record<string, ChatMessage[]> = {};
+          for (const [k, v] of Object.entries(prev)) {
+            if (k.startsWith('group_')) next[k] = v;
+          }
+          return next;
+        });
       }
 
       // 2. Also persist in Firestore when signed in via Firebase Google Auth
@@ -1196,21 +1805,39 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
           );
           setAuthToken(token);
           setVerifiedPhone(registered.phone);
-          setUserProfile(prev => ({
-            ...prev,
-            id: currentUser.uid,
-            uid: currentUser.uid,
-            email: registered.email,
-            name: registered.displayName,
-            phone: registered.phone,
-            phoneHash: registered.phoneHash,
-            about: registered.about,
-            safetyNumber: registered.safetyNumber,
-            avatar: createSvgAvatar(registered.displayName.slice(0, 2) || 'أكرم', '#00a884'),
-            isCloudRegistered: true,
-          }));
+          setUserProfile(prev => {
+            const nextAvatar =
+              prev.avatar || createSvgAvatar(registered.displayName.slice(0, 2) || 'أكرم', '#00a884');
+            setStories(currStories =>
+              currStories.map(s =>
+                s.contactId === 'user_akram' || s.contactId === prev.id || s.contactId === currentUser.uid
+                  ? {
+                      ...s,
+                      contactId: currentUser.uid,
+                      contactName: `حالتي (${registered.displayName})`,
+                      contactAvatar: nextAvatar,
+                    }
+                  : s
+              )
+            );
+            return {
+              ...prev,
+              id: currentUser.uid,
+              uid: currentUser.uid,
+              email: registered.email || prev.email,
+              name: registered.displayName,
+              phone: registered.phone,
+              phoneHash: registered.phoneHash,
+              about: registered.about,
+              safetyNumber: registered.safetyNumber,
+              avatar: nextAvatar,
+              isCloudRegistered: true,
+            };
+          });
           setIsAuthScreenOpen(false);
-          void syncServerChats(token);
+          if (!isLocalFallbackToken(token)) {
+            void syncServerChats(token);
+          }
           return { success: true };
         } catch (cloudErr) {
           console.warn('Firestore cloud registration notice:', cloudErr);
@@ -1224,26 +1851,55 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
       );
       setAuthToken(token);
       setVerifiedPhone(cleanedPhone);
-      setUserProfile(prev => ({
-        ...prev,
-        id: resolvedUid,
-        uid: resolvedUid,
-        name: nameToUse,
-        phone: cleanedPhone,
-        phoneHash: `ph_${cleanedPhone.replace(/\D/g, '')}`,
-        avatar: createSvgAvatar(nameToUse.slice(0, 2) || 'أكرم', '#00a884'),
-        isCloudRegistered: true,
-      }));
+      setUserProfile(prev => {
+        const nextAvatar =
+          prev.avatar || createSvgAvatar(nameToUse.slice(0, 2) || 'أكرم', '#00a884');
+        setStories(currStories =>
+          currStories.map(s =>
+            s.contactId === 'user_akram' || s.contactId === prev.id || s.contactId === resolvedUid
+              ? {
+                  ...s,
+                  contactId: resolvedUid,
+                  contactName: `حالتي (${nameToUse})`,
+                  contactAvatar: nextAvatar,
+                }
+              : s
+          )
+        );
+        return {
+          ...prev,
+          id: resolvedUid,
+          uid: resolvedUid,
+          name: nameToUse,
+          phone: cleanedPhone,
+          phoneHash: `ph_${cleanedPhone.replace(/\D/g, '')}`,
+          avatar: nextAvatar,
+          isCloudRegistered: true,
+        };
+      });
       setIsAuthScreenOpen(false);
-      void syncServerChats(token);
+      if (!isLocalFallbackToken(token)) {
+        void syncServerChats(token);
+      }
       return { success: true };
     },
-    [userProfile.name, userProfile.about, userProfile.safetyNumber, userProfile.uid, syncServerChats]
+    [
+      userProfile.name,
+      userProfile.about,
+      userProfile.safetyNumber,
+      userProfile.uid,
+      userProfile.status,
+      userProfile.email,
+      userProfile.username,
+      userProfile.avatar,
+      verifiedPhone,
+      syncServerChats,
+    ]
   );
 
   const logoutAuth = useCallback(async () => {
     const activeToken = authTokenRef.current || authToken;
-    if (activeToken) {
+    if (activeToken && !isLocalFallbackToken(activeToken)) {
       try {
         await fetch(buildApiUrl('/api/auth/logout'), {
           method: 'POST',
@@ -1272,7 +1928,7 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setChatThreadsA([]);
     setChatThreadsB([]);
     setMessages({});
-    setActiveContact(null);
+    setActiveContactState(null);
     setUserProfile(prev => ({
       ...prev,
       id: 'user_akram',
@@ -1372,6 +2028,8 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
               phone: string;
               displayName: string;
               about: string;
+              avatar?: string;
+              username?: string;
               safetyNumber: string;
               isOnline: boolean;
             };
@@ -1380,9 +2038,10 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
               registeredUid: c.uid,
               chatId: String(data.chatId || ''),
               isRegistered: true,
+              username: c.username,
               name: c.displayName,
               phone: c.phone,
-              avatar: createSvgAvatar(c.displayName.slice(0, 2) || 'أ', '#00a884'),
+              avatar: c.avatar || createSvgAvatar(c.displayName.slice(0, 2) || 'أ', '#00a884'),
               about: c.about || 'أستخدم واتساب أكرم 🔒',
               unreadCount: 0,
               isOnline: Boolean(c.isOnline),
@@ -1624,6 +2283,9 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const replyToStory = useCallback(
     async (contactId: string, storyText: string, replyMessage: string) => {
+      if (appPreferencesRef.current.blockedContactIds.includes(contactId)) {
+        return;
+      }
       const currentUser = auth.currentUser;
       const activeToken = authTokenRef.current;
       const contact = contacts.find(c => c.id === contactId);
@@ -1685,47 +2347,66 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
         // fallback
       }
     },
-    [contacts, isCloudRegistered, syncServerChats]
+    [contacts, isCloudRegistered, syncServerChats, setActiveContact]
   );
 
   const deleteChat = useCallback(
     async (contactId: string) => {
-      if (contactId.startsWith('group_')) {
-        setLocalGroups(prev => prev.filter(g => g.id !== contactId));
-        setMessages(prev => {
-          const copy = { ...prev };
-          delete copy[contactId];
-          return copy;
-        });
-        setActiveContact(null);
-        return;
-      }
-      const currentUser = auth.currentUser;
-      const activeToken = authTokenRef.current;
-      if (activeToken && isCloudRegistered) {
-        await fetch(buildApiUrl(`/api/contacts/${encodeURIComponent(contactId)}`), {
-          method: 'DELETE',
-          headers: { Authorization: `Bearer ${activeToken}` },
-        }).catch(() => undefined);
-        setServerContacts(prev => prev.filter(c => c.id !== contactId));
-      }
-      if (currentUser && isCloudRegistered) {
-        await deleteCloudContact(currentUser.uid, contactId).catch(err =>
-          console.error('Failed deleting contact:', err)
-        );
-      }
+      // Remove starred IDs belonging to messages in this chat
       setMessages(prev => {
+        const deletedMsgs = prev[contactId] || [];
+        if (deletedMsgs.length > 0) {
+          const msgIdSet = new Set(deletedMsgs.map(m => m.id));
+          setStarredMessageIds(curr => curr.filter(id => !msgIdSet.has(id)));
+        }
         const copy = { ...prev };
         delete copy[contactId];
         return copy;
       });
-      setActiveContact(null);
+
+      // Clean up linked references across Communities, Broadcasts, and Events
+      if (contactId.startsWith('group_')) {
+        setLocalGroups(prev => prev.filter(g => g.id !== contactId));
+        setCommunities(prev =>
+          prev.map(comm => ({
+            ...comm,
+            groupIds: comm.groupIds.filter(gid => gid !== contactId),
+          }))
+        );
+      } else {
+        const currentUser = auth.currentUser;
+        const activeToken = authTokenRef.current;
+        if (activeToken && isCloudRegistered) {
+          await fetch(buildApiUrl(`/api/contacts/${encodeURIComponent(contactId)}`), {
+            method: 'DELETE',
+            headers: { Authorization: `Bearer ${activeToken}` },
+          }).catch(() => undefined);
+          setServerContacts(prev => prev.filter(c => c.id !== contactId));
+        }
+        if (currentUser && isCloudRegistered) {
+          await deleteCloudContact(currentUser.uid, contactId).catch(err =>
+            console.error('Failed deleting contact:', err)
+          );
+        }
+        setBroadcastLists(prev =>
+          prev.map(list => ({
+            ...list,
+            recipientIds: list.recipientIds.filter(rid => rid !== contactId),
+          }))
+        );
+      }
+
+      setEvents(prev =>
+        prev.map(ev => (ev.chatId === contactId ? { ...ev, chatId: undefined } : ev))
+      );
+      setActiveContactState(prevActive => (prevActive?.id === contactId ? null : prevActive));
     },
     [isCloudRegistered]
   );
 
   const deleteMessage = useCallback(
     async (contactId: string, messageId: string, mode: 'me' | 'everyone' = 'me') => {
+      setStarredMessageIds(prev => prev.filter(id => id !== messageId));
       const targetContact = contacts.find(c => c.id === contactId) || activeContact;
       const activeToken = authTokenRef.current;
       if (mode === 'everyone' && targetContact?.chatId && isCloudRegistered) {
@@ -1751,6 +2432,7 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return;
       }
 
+      setDeletedForMeIds(prev => (prev.includes(messageId) ? prev : [...prev, messageId]));
       setMessages(prev => {
         const list = prev[contactId] || [];
         return {
@@ -2012,13 +2694,42 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
     );
   }, []);
 
+  const getContactUnreadCount = useCallback(
+    (contactId: string, baseUnread: number = 0): number => {
+      if (activeContactIdRef.current === contactId) return 0;
+      const readCutoff = localReadAt[contactId] || 0;
+      const contactMsgs = messages[contactId] || [];
+      const unreadMsgs = contactMsgs.filter(
+        m =>
+          m.senderId !== userProfile.id &&
+          m.senderId !== userProfile.uid &&
+          !m.isDeleted &&
+          m.status !== 'read' &&
+          m.timestamp > readCutoff
+      ).length;
+      if (readCutoff > 0 && contactMsgs.length > 0) {
+        return unreadMsgs;
+      }
+      return Math.max(baseUnread, unreadMsgs);
+    },
+    [localReadAt, messages, userProfile.id, userProfile.uid]
+  );
+
   const markAllChatsRead = useCallback((): number => {
+    const now = Date.now();
     let updatedCount = 0;
+    const readPatch: Record<string, number> = {};
+    for (const c of contacts) {
+      readPatch[c.id] = now;
+    }
+    setLocalReadAt(prev => ({ ...prev, ...readPatch }));
+
     setMessages(prev => {
       const next: Record<string, ChatMessage[]> = {};
       for (const [cid, list] of Object.entries(prev)) {
+        readPatch[cid] = now;
         next[cid] = list.map(m => {
-          if (m.senderId !== userProfile.id && m.status !== 'read') {
+          if (m.senderId !== userProfile.id && m.senderId !== userProfile.uid && m.status !== 'read') {
             updatedCount += 1;
             return { ...m, status: 'read' };
           }
@@ -2027,9 +2738,21 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       return next;
     });
+    const activeToken = authTokenRef.current;
     setServerContacts(prev =>
       prev.map(c => {
         if (c.unreadCount > 0) updatedCount += c.unreadCount;
+        if (
+          activeToken &&
+          !isLocalFallbackToken(activeToken) &&
+          c.chatId &&
+          appPreferencesRef.current.readReceipts
+        ) {
+          void fetch(buildApiUrl(`/api/chats/${encodeURIComponent(c.chatId)}/read`), {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${activeToken}` },
+          }).catch(() => undefined);
+        }
         return { ...c, unreadCount: 0 };
       })
     );
@@ -2040,7 +2763,11 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
       })
     );
     return updatedCount;
-  }, [userProfile.id]);
+  }, [contacts, userProfile.id, userProfile.uid]);
+
+  const clearCallHistory = useCallback(() => {
+    setCallHistory([]);
+  }, []);
 
   const updateStatusPrivacy = useCallback((config: StatusPrivacyConfig) => {
     setStatusPrivacy(config);
@@ -2070,6 +2797,34 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const updateAppPreferences = useCallback((updates: Partial<AppPreferences>) => {
     setAppPreferences(prev => ({ ...prev, ...updates }));
+    if (updates.username !== undefined || updates.recoveryEmail !== undefined) {
+      setUserProfile(prevProfile => ({
+        ...prevProfile,
+        ...(updates.username !== undefined
+          ? { username: updates.username.trim().toLowerCase() || undefined }
+          : {}),
+        ...(updates.recoveryEmail !== undefined
+          ? { email: updates.recoveryEmail.trim() || undefined }
+          : {}),
+      }));
+    }
+    if (
+      (updates.username !== undefined || updates.recoveryEmail !== undefined) &&
+      authTokenRef.current &&
+      !isLocalFallbackToken(authTokenRef.current)
+    ) {
+      void fetch(buildApiUrl('/api/users/me'), {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authTokenRef.current}`,
+        },
+        body: JSON.stringify({
+          ...(updates.username !== undefined ? { username: updates.username } : {}),
+          ...(updates.recoveryEmail !== undefined ? { email: updates.recoveryEmail } : {}),
+        }),
+      }).catch(() => undefined);
+    }
   }, []);
 
   const toggleBlockContact = useCallback((contactId: string) => {
@@ -2088,7 +2843,7 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       const payload = {
         app: 'akram-whatsapp',
-        version: '1.1.0',
+        version: '1.2.0',
         exportedAt: new Date().toISOString(),
         user: {
           name: userProfile.name,
@@ -2112,6 +2867,78 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, [userProfile.name, userProfile.phone, contacts.length, localGroups, messages]);
 
+  const clearChatMedia = useCallback((contactId: string): number => {
+    let clearedCount = 0;
+    setMessages(prev => {
+      const msgs = prev[contactId];
+      if (!Array.isArray(msgs)) return prev;
+      const updated = msgs.map(m => {
+        if (m.mediaUrl) {
+          clearedCount += 1;
+          delete localMediaCacheRef.current[m.id];
+          return { ...m, mediaUrl: undefined };
+        }
+        return m;
+      });
+      return { ...prev, [contactId]: updated };
+    });
+    return clearedCount;
+  }, []);
+
+  const importChatsBackup = useCallback(
+    async (jsonData: string): Promise<{ success: boolean; count: number; error?: string }> => {
+      try {
+        const parsed = JSON.parse(jsonData);
+        if (!parsed || typeof parsed !== 'object') {
+          return { success: false, count: 0, error: 'ملف النسخة الاحتياطية غير صالح.' };
+        }
+        const incomingMessages = parsed.messages;
+        if (!incomingMessages || typeof incomingMessages !== 'object') {
+          return { success: false, count: 0, error: 'لا يحتوي الملف على سجل رسائل صالح.' };
+        }
+
+        let messageCount = 0;
+        setMessages(prev => {
+          const merged: Record<string, ChatMessage[]> = { ...prev };
+          for (const [contactId, msgs] of Object.entries(incomingMessages)) {
+            if (Array.isArray(msgs)) {
+              merged[contactId] = msgs;
+              messageCount += msgs.length;
+            }
+          }
+          safeStorage.setItem(STORAGE_KEYS.groupMessages, JSON.stringify(merged));
+          return merged;
+        });
+
+        if (Array.isArray(parsed.groups) && parsed.groups.length > 0) {
+          setLocalGroups(prev => {
+            const existingIds = new Set(prev.map(g => g.id));
+            const newGroups = (parsed.groups as ChatContact[]).filter(g => !existingIds.has(g.id));
+            const mergedGroups = [...prev, ...newGroups];
+            safeStorage.setItem(STORAGE_KEYS.groups, JSON.stringify(mergedGroups));
+            return mergedGroups;
+          });
+        }
+
+        return { success: true, count: messageCount };
+      } catch (err) {
+        return {
+          success: false,
+          count: 0,
+          error: err instanceof Error ? err.message : 'فشل قراءة ملف النسخة الاحتياطية.',
+        };
+      }
+    },
+    []
+  );
+
+  const resetNetworkStats = useCallback(() => {
+    setAppPreferences(prev => ({
+      ...prev,
+      networkStatsResetDate: Date.now(),
+    }));
+  }, []);
+
   const contextValue = useMemo(
     () => ({
       userProfile,
@@ -2123,6 +2950,7 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
       callHistory,
       activeTab,
       setActiveTab,
+      exitSettings,
       stories,
       callSession,
       startCall,
@@ -2131,6 +2959,8 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
       toggleMute,
       toggleVideo,
       theme,
+      themeMode,
+      setThemeMode,
       toggleTheme,
       isSafetyModalOpen,
       setIsSafetyModalOpen,
@@ -2192,15 +3022,23 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
       updateAppPreferences,
       toggleBlockContact,
       exportChatsBackup,
+      importChatsBackup,
+      clearChatMedia,
+      resetNetworkStats,
+      getContactUnreadCount,
+      clearCallHistory,
     }),
     [
       userProfile,
       contacts,
       activeContact,
+      setActiveContact,
       messages,
       sendMessage,
       callHistory,
       activeTab,
+      setActiveTab,
+      exitSettings,
       stories,
       callSession,
       startCall,
@@ -2209,6 +3047,8 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
       toggleMute,
       toggleVideo,
       theme,
+      themeMode,
+      setThemeMode,
       toggleTheme,
       isSafetyModalOpen,
       selectedContactForSafety,
@@ -2262,6 +3102,11 @@ export const ChatProvider: React.FC<{ children: React.ReactNode }> = ({ children
       updateAppPreferences,
       toggleBlockContact,
       exportChatsBackup,
+      importChatsBackup,
+      clearChatMedia,
+      resetNetworkStats,
+      getContactUnreadCount,
+      clearCallHistory,
     ]
   );
 
